@@ -38,6 +38,7 @@ Frame {
         spacing: Spacing.xxs
 
         Label {
+            textFormat: Text.PlainText
             text: qsTr("Quick access")
             color: AppTheme.muted
             font: Typography.font(Typography.sm)
@@ -51,6 +52,7 @@ Frame {
             delegate: ItemDelegate {
                 required property var modelData
                 width: ListView.view.width
+                enabled: !root.library.busy
                 highlighted: library.cwd === modelData.path
                 background: Rectangle {
                     radius: 4
@@ -64,6 +66,7 @@ Frame {
                         color: AppTheme.accent
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: modelData.name
                         color: AppTheme.text
@@ -77,6 +80,7 @@ Frame {
         PrimaryButton {
             Layout.fillWidth: true
             label: qsTr("Plugins")
+            enabled: !root.library.busy
             onClicked: root.openPlugins()
         }
     }

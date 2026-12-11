@@ -37,10 +37,12 @@ pub fn png(path: &std::path::Path) -> Vec<MetaTag> {
     };
     let info = reader.info();
     let mut out = Vec::new();
-    for chunk in &info.uncompressed_latin1_text {
+    // Bound chunk processing: iTXt/zTXt decompresses to text we then
+    // cap per-value in `tag`, but thousands of chunks still cost CPU.
+    for chunk in info.uncompressed_latin1_text.iter().take(256) {
         push_text(&mut out, &chunk.keyword, &chunk.text);
     }
-    for chunk in &info.utf8_text {
+    for chunk in info.utf8_text.iter().take(256) {
         if let Ok(text) = chunk.get_text() {
             push_text(&mut out, &chunk.keyword, &text);
         }

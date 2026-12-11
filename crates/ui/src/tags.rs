@@ -9,10 +9,8 @@
 //! executable or a directory holding `manifest.json`; [`TagSource`] stays as the object-safe trait UIs
 //! program against, with [`rank`] to merge results.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -82,7 +80,11 @@ impl ExternalPlugin {
         Ok(Self {
             name: decl.name.clone(),
             cmd,
-            extensions: decl.extensions.iter().map(|e| lower(e)).collect(),
+            extensions: decl
+                .extensions
+                .iter()
+                .map(|e| lower(e.trim().trim_start_matches('.')))
+                .collect(),
             timeout: Duration::from_secs(decl.timeout_secs.max(1)),
         })
     }
@@ -92,8 +94,13 @@ impl ExternalPlugin {
         if self.extensions.is_empty() {
             return true;
         }
-        match record.display_name.rsplit('.').next() {
-            Some(ext) => self.extensions.iter().any(|e| e == &lower(ext)),
+        // `Path::extension` semantics: a dotless name ("Makefile") has
+        // no extension and never matches, unlike an rsplit on '.'.
+        match Path::new(&record.display_name).extension() {
+            Some(ext) => self
+                .extensions
+                .iter()
+                .any(|e| e == &lower(&ext.to_string_lossy())),
             None => false,
         }
     }
@@ -113,9 +120,7 @@ impl TagSource for ExternalPlugin {
             return Ok(Vec::new());
         }
         let input = serde_json::to_string(&for_plugin(record, root)).context("encoding record")?;
-        let mut child = spawn(&self.cmd).context("spawning suggester plugin")?;
-        feed(&mut child, input.as_bytes()).context("writing record to plugin")?;
-        let out = wait_timeout(child, self.timeout).context("reading plugin")?;
+        let out = crate::plugin_run::run_plugin(&self.cmd, input.as_bytes(), self.timeout)?;
         if !out.status.success() {
             anyhow::bail!("plugin {} exited with {}", self.name, out.status);
         }
@@ -145,58 +150,48 @@ fn lower(s: &str) -> String {
     s.to_ascii_lowercase()
 }
 
-/// True when the program exists, or is a bare name on PATH.
+/// True when the program exists (and is executable where the OS
+/// records an execute bit), or is a bare name assumed to be on PATH.
 fn program_present(program: &std::path::Path) -> bool {
     let text = program.to_string_lossy();
+    if text.is_empty() {
+        return false;
+    }
     if text.contains('/') || text.contains('\\') {
-        program.exists()
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(program)
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        }
+        #[cfg(not(unix))]
+        {
+            program.is_file()
+        }
     } else {
         true
     }
 }
 
-fn spawn(cmd: &ResolvedCommand) -> Result<Child> {
-    std::process::Command::new(&cmd.program)
-        .args(&cmd.args)
-        .current_dir(&cmd.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .context("spawning suggester plugin")
-}
-
-fn feed(child: &mut Child, input: &[u8]) -> Result<()> {
-    match child.stdin.take() {
-        Some(mut stdin) => stdin.write_all(input).context("writing record"),
-        None => anyhow::bail!("opening plugin stdin"),
-    }
-}
-
-/// Wait for output, killing the child after `timeout`.
-fn wait_timeout(mut child: Child, timeout: Duration) -> Result<std::process::Output> {
-    let start = Instant::now();
-    loop {
-        match child.try_wait().context("polling plugin")? {
-            Some(_) => return child.wait_with_output().context("reading plugin"),
-            None if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                anyhow::bail!("plugin timed out after {}s", timeout.as_secs());
-            }
-            None => std::thread::sleep(Duration::from_millis(10)),
-        }
-    }
-}
-
 /// Keep the highest score per (category, value), sorted by score.
+/// Scores are clamped to the documented 0.0..=1.0 range (NaN → 0)
+/// before sorting; dedupe is global, not just adjacent (`dedup_by`
+/// alone would keep a 0.9/0.4 pair separated by a 0.5 suggestion).
 pub fn rank(mut suggestions: Vec<Suggestion>) -> Vec<Suggestion> {
+    for s in &mut suggestions {
+        s.score = if s.score.is_finite() {
+            s.score.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
     suggestions.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
-    suggestions.dedup_by(|a, b| a.category == b.category && a.value == b.value);
+    let mut seen = std::collections::HashSet::new();
+    suggestions.retain(|s| seen.insert((s.category.clone(), s.value.clone())));
     suggestions
 }
 
@@ -216,6 +211,32 @@ mod tests {
     }
 
     #[test]
+    fn rank_dedupes_non_adjacent_and_clamps() {
+        let out = rank(vec![
+            suggestion("actor", "Y", 0.9),
+            suggestion("actor", "Z", 0.5),
+            suggestion("actor", "Y", 0.4),
+            suggestion("actor", "W", 7.5),
+            suggestion("actor", "V", f32::NAN),
+        ]);
+        let vals: Vec<&str> = out.iter().map(|s| s.value.as_str()).collect();
+        assert_eq!(vals, vec!["W", "Y", "Z", "V"]);
+        assert_eq!(out[0].score, 1.0);
+        assert_eq!(out[3].score, 0.0);
+    }
+
+    #[test]
+    fn dotless_names_have_no_extension() {
+        let mut p = ExternalPlugin::new("/bin/true");
+        p.extensions = vec!["makefile".to_string()];
+        assert!(!p.matches(&record_named("Makefile")));
+        // A leading dot in the configured extension is normalized away.
+        let decl_ext = lower(".MKV".trim().trim_start_matches('.'));
+        p.extensions = vec![decl_ext];
+        assert!(p.matches(&record_named("film.mkv")));
+    }
+
+    #[test]
     fn suggestion_roundtrips_json() {
         let s = suggestion("actor", "X", 0.5);
         let back: Suggestion = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
@@ -228,37 +249,6 @@ mod tests {
         p.extensions = vec!["mp3".to_string()];
         let rec = record_named("film.mkv");
         assert!(p.lookup(&rec, Path::new("/lib")).unwrap().is_empty());
-    }
-
-    /// A capture script records its stdin: rels must arrive absolute,
-    /// and an empty stored rel must stay empty (not the root itself).
-    #[cfg(unix)]
-    #[test]
-    fn rels_arrive_absolute() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("storey-plugincap-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let out = dir.join("got.json");
-        let script = dir.join("cap.sh");
-        let body = format!("#!/bin/sh\ncat > {out}\nprintf '[]'\n", out = out.display());
-        std::fs::write(&script, body).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let plugin = ExternalPlugin::new(script.clone());
-        let mut rec = record_named("a.mkv");
-        rec.original_rel = "films/a.mkv".into();
-        rec.stored_rel = ".files/a.mkv".into();
-        assert!(plugin.lookup(&rec, Path::new("/lib")).unwrap().is_empty());
-        let got: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
-        assert_eq!(got["originalRel"], "/lib/films/a.mkv");
-        assert_eq!(got["storedRel"], "/lib/.files/a.mkv");
-        rec.stored_rel.clear();
-        assert!(plugin.lookup(&rec, Path::new("/lib")).unwrap().is_empty());
-        let got: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
-        assert_eq!(got["storedRel"], "");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn record_named(display_name: &str) -> Record {

@@ -61,8 +61,15 @@ impl ffi::StoreyLibrary {
         std::thread::spawn(move || {
             let logger = storey_core::log::Logger::new(false, false);
             let tick = thread.clone();
+            // Throttle queue commits: one per hashed file would flood
+            // the Qt event loop with full-state mirrors on big libs.
+            let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
             logger.tap(move |ev| {
                 if let Some((label, fraction)) = storey_ui::support::progress_label("init", &ev) {
+                    let n = ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if !n.is_multiple_of(10) && fraction < 1.0 {
+                        return;
+                    }
                     let _ = tick.queue(move |mut obj| {
                         let mut st = super::store::take_state(obj.as_mut());
                         st.progress_label = label;
@@ -93,8 +100,13 @@ impl ffi::StoreyLibrary {
         std::thread::spawn(move || {
             let logger = storey_core::log::Logger::new(false, false);
             let tick = thread.clone();
+            let ticks = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
             logger.tap(move |ev| {
                 if let Some((label, fraction)) = storey_ui::support::progress_label("hash", &ev) {
+                    let n = ticks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if !n.is_multiple_of(10) && fraction < 1.0 {
+                        return;
+                    }
                     let _ = tick.queue(move |mut obj| {
                         let mut st = super::store::take_state(obj.as_mut());
                         st.progress_label = label;

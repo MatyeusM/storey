@@ -28,8 +28,11 @@ fn default_timeout() -> u64 {
     10
 }
 
-/// One plugin entry in `ui.toml`.
+/// One plugin entry in `ui.toml`. Unknown keys are rejected so a
+/// typo'd `enabled = false` can never silently leave a plugin on —
+/// the load error is surfaced by the GUI instead of vanishing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginDecl {
     pub name: String,
     pub path: PathBuf,
@@ -51,26 +54,31 @@ pub struct Settings {
     pub gui: crate::theme::GuiOverrides,
 }
 
+/// Env var as a config directory, ignoring empty/relative values:
+/// per the XDG spec those are invalid, and honoring them would let a
+/// launch directory smuggle in `./storey/ui.toml` (and its plugins).
+fn env_dir(name: &str) -> Option<PathBuf> {
+    let v = std::env::var_os(name)?;
+    let p = PathBuf::from(v);
+    if p.is_absolute() { Some(p) } else { None }
+}
+
 /// OS config base: `APPDATA` on Windows, Library on macOS, XDG on Linux.
 pub fn config_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        std::env::var_os("APPDATA").map(PathBuf::from)
+        env_dir("APPDATA")
     }
     #[cfg(target_os = "macos")]
     {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|h| h.join("Library").join("Application Support"))
+        env_dir("HOME").map(|h| h.join("Library").join("Application Support"))
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-            return Some(PathBuf::from(xdg));
+        if let Some(xdg) = env_dir("XDG_CONFIG_HOME") {
+            return Some(xdg);
         }
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|h| h.join(".config"))
+        env_dir("HOME").map(|h| h.join(".config"))
     }
 }
 
@@ -107,14 +115,31 @@ impl Settings {
         self.plugins.iter().filter(|p| p.enabled)
     }
 
-    /// Write settings to `path`, creating parent dirs.
+    /// Write settings atomically (temp file in the same directory,
+    /// fsync, rename), creating parent dirs. A crash or a second GUI
+    /// instance mid-write can never leave a truncated `ui.toml`.
     pub fn save_to(&self, path: &std::path::Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("creating {}", parent.display()))?;
         }
         let text = toml::to_string_pretty(self).context("encoding ui.toml")?;
-        std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+        let dir = path.parent().unwrap_or(std::path::Path::new("."));
+        let stem = path.file_name().unwrap_or_default().to_string_lossy();
+        let tmp = dir.join(format!("{stem}.tmp-{}", std::process::id()));
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+                .with_context(|| format!("writing {}", path.display()))?;
+            f.write_all(text.as_bytes())
+                .with_context(|| format!("writing {}", path.display()))?;
+            f.sync_all().ok();
+        }
+        std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))?;
+        Ok(())
     }
 }
 

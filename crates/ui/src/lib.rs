@@ -6,10 +6,12 @@
 //! lives here and is unit-tested without Qt.
 
 pub mod explore;
+pub(crate) mod git_install;
 pub mod library;
 pub mod manifest;
 pub mod nav;
 pub mod places;
+pub(crate) mod plugin_run;
 pub mod plugins;
 pub mod settings;
 pub mod state;

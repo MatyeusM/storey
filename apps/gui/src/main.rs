@@ -2,8 +2,10 @@
 //!
 //! The UI itself is QML (`qml/`); cxx-qt is the thin wrapper that
 //! starts the application and exposes objects to it. All logic
-//! lives in linked crates (`core` mechanics, `ui` state); the GUI
-//! never spawns a subprocess (see `docs/CLI-CONTRACT.md`).
+//! lives in linked crates (`core` mechanics, `ui` state). The GUI
+//! never spawns the `storey` CLI binary (see `docs/CLI-CONTRACT.md`);
+//! documented subprocesses are plugins, `git`, and OS file-manager
+//! openers, all launched from `ui`.
 
 use clap::Parser;
 use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};

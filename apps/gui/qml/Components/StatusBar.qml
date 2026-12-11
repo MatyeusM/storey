@@ -52,6 +52,7 @@ ToolBar {
         spacing: Spacing.sm
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: {
                 if (library.busy && library.progress_label !== "")
@@ -69,11 +70,13 @@ ToolBar {
             Layout.preferredWidth: Base.rem(8)
         }
         Label {
+            textFormat: Text.PlainText
             text: qsTr("%1 folders").arg(library.folder_count)
             color: AppTheme.muted
             font: Typography.font(Typography.sm)
         }
         Label {
+            textFormat: Text.PlainText
             text: qsTr("%1 files · %2").arg(library.file_count).arg(library.size_text)
             color: AppTheme.muted
             font: Typography.font(Typography.sm)

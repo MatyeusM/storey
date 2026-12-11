@@ -70,6 +70,7 @@ Frame {
         spacing: Spacing.xs
 
         Label {
+            textFormat: Text.PlainText
             visible: root.isRepo && !root.fileView
             text: qsTr("tag view — files live in the file view")
             color: AppTheme.muted
@@ -113,6 +114,7 @@ Frame {
                                 color: modelData.kind === "dir" ? AppTheme.accent : AppTheme.muted
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
                                 text: modelData.name
@@ -131,7 +133,7 @@ Frame {
                                     root.library.enter_dir(modelData.path);
                                     return;
                                 }
-                                if (!root.isRepo)
+                                if (!root.isRepo || root.library.busy)
                                     return;
                                 if (modelData.kind === "record")
                                     root.library.select_record(modelData.id);
@@ -143,6 +145,7 @@ Frame {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: tileGrid.count === 0
                     text: qsTr("empty folder")
                     color: AppTheme.muted

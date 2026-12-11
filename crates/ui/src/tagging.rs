@@ -47,6 +47,43 @@ pub fn apply_tags(state: &mut State, category: &str, values: &str) {
     sync_detail(state);
 }
 
+/// Query every enabled plugin for one record (Qt-free core of
+/// `do_suggest`; the GUI runs this on a worker thread).
+///
+/// View-unsafe output is dropped. `Err` only when at least one
+/// plugin was attempted and *every* attempt failed — partial
+/// failures still yield the successful plugins' suggestions.
+pub fn plugin_suggestions(
+    settings: &crate::settings::Settings,
+    record: &storey_core::index::Record,
+    root: &std::path::Path,
+) -> Result<Vec<crate::tags::Suggestion>, String> {
+    let mut all = Vec::new();
+    let mut attempted = 0usize;
+    let mut failed: Vec<String> = Vec::new();
+    for decl in settings.enabled_plugins() {
+        attempted += 1;
+        let plugin = match ExternalPlugin::from_decl(decl) {
+            Ok(p) => p,
+            Err(e) => {
+                failed.push(format!("{}: {e}", decl.name));
+                continue;
+            }
+        };
+        match plugin.lookup(record, root) {
+            Ok(list) => all.extend(list.into_iter().filter(|s| {
+                storey_core::tags::check_name(&s.category).is_ok()
+                    && storey_core::tags::check_name(&s.value).is_ok()
+            })),
+            Err(e) => failed.push(format!("{}: {e}", decl.name)),
+        }
+    }
+    if attempted > 0 && failed.len() == attempted {
+        return Err(failed.join("; "));
+    }
+    Ok(rank(all))
+}
+
 /// Query every enabled plugin for the selected record.
 pub fn do_suggest(state: &mut State) {
     let id = state.selected_id.clone();
@@ -56,38 +93,26 @@ pub fn do_suggest(state: &mut State) {
         state.status_text = "storey error: select a file first".into();
         return;
     };
-    let all: Vec<_> = state
-        .settings
-        .enabled_plugins()
-        .filter_map(|decl| ExternalPlugin::from_decl(decl).ok())
-        .filter_map(|plugin| plugin.lookup(&record, &root).ok())
-        .flatten()
-        // ponytail: drop view-unsafe plugin output like `do_metadata` does.
-        .filter(|s| {
-            storey_core::tags::check_name(&s.category).is_ok()
-                && storey_core::tags::check_name(&s.value).is_ok()
-        })
-        .collect();
-    let ranked = rank(all);
-    if ranked.is_empty() {
-        state.status_text = "no suggestions".into();
-        return;
+    match plugin_suggestions(&state.settings, &record, &root) {
+        Ok(ranked) if !ranked.is_empty() => {
+            state.suggestions = ranked;
+            state.suggestions_json = support::suggestions_json(&state.suggestions.clone());
+        }
+        Ok(_) => state.status_text = "no suggestions".into(),
+        Err(detail) => {
+            state.status_text = format!("all plugins failed: {detail}");
+        }
     }
-    state.suggestions = ranked;
-    state.suggestions_json = support::suggestions_json(&state.suggestions.clone());
 }
 
-/// Read embedded file metadata for the selected record.
-///
-/// Local-only (never network): values are filtered view-safe, so the
+/// Embedded-metadata suggestions for one record (Qt-free core of
+/// `do_metadata`; the GUI runs this on a worker thread). Local-only
+/// (never network); values are filtered view-safe, so the
 /// `Apply all` path stays under the tag-time contract.
-pub fn do_metadata(state: &mut State) {
-    let id = state.selected_id.clone();
-    let root = std::path::PathBuf::from(state.root.clone());
-    let Some(record) = state.records.iter().find(|r| r.id == id).cloned() else {
-        state.status_text = "storey error: select a file first".into();
-        return;
-    };
+pub fn metadata_suggestions(
+    record: &storey_core::index::Record,
+    root: &std::path::Path,
+) -> Vec<crate::tags::Suggestion> {
     let path = root.join(storey_core::library::from_slash(record.location()));
     let mut out = Vec::new();
     for item in storey_meta::suggest_for(&path) {
@@ -103,7 +128,18 @@ pub fn do_metadata(state: &mut State) {
             });
         }
     }
-    let ranked = rank(out);
+    rank(out)
+}
+
+/// Read embedded file metadata for the selected record.
+pub fn do_metadata(state: &mut State) {
+    let id = state.selected_id.clone();
+    let root = std::path::PathBuf::from(state.root.clone());
+    let Some(record) = state.records.iter().find(|r| r.id == id).cloned() else {
+        state.status_text = "storey error: select a file first".into();
+        return;
+    };
+    let ranked = metadata_suggestions(&record, &root);
     if ranked.is_empty() {
         state.status_text = "no metadata found".into();
         return;
@@ -127,30 +163,32 @@ pub fn apply_suggestions(state: &mut State) {
         return;
     }
     let cwd = std::path::PathBuf::from(state.cwd.clone());
+    // One lock span and one save for the whole batch: a failure on a
+    // later category persists nothing instead of half-applying.
+    let mut opened = match support::open_locked(&cwd) {
+        Ok(o) => o,
+        Err(detail) => {
+            support::fail(state, "tag", &detail);
+            return;
+        }
+    };
+    let pos = match crate::tagging::tags_resolve(&opened.root, &opened.ix, &id) {
+        Ok(pos) => pos,
+        Err(detail) => {
+            support::fail(state, "tag", &detail);
+            return;
+        }
+    };
     for (cat, values) in &grouped {
-        let mut opened = match support::open_locked(&cwd) {
-            Ok(o) => o,
-            Err(detail) => {
-                support::fail(state, "tag", &detail);
-                return;
-            }
-        };
-        let pos = match crate::tagging::tags_resolve(&opened.root, &opened.ix, &id) {
-            Ok(pos) => pos,
-            Err(detail) => {
-                support::fail(state, "tag", &detail);
-                return;
-            }
-        };
         let rec = &mut opened.ix.files[pos];
         if let Err(e) = storey_core::tags::apply_values(rec, cat, values.clone(), true) {
             support::fail(state, "tag", &e);
             return;
         }
-        if opened.ix.save(&opened.root).is_err() {
-            support::fail(state, "tag", "cannot save index");
-            return;
-        }
+    }
+    if opened.ix.save(&opened.root).is_err() {
+        support::fail(state, "tag", "cannot save index");
+        return;
     }
     state.suggestions.clear();
     state.suggestions_json = "[]".into();

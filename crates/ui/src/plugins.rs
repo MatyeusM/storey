@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use crate::git_install::{clone_plugin, name_from_git_url, validate_git_url};
 use crate::{settings::PluginDecl, state::State, support, tags::TagSource};
 
 /// One declared plugin with health info.
@@ -19,9 +20,17 @@ pub struct PluginRow {
 }
 
 impl State {
-    /// Re-read `ui.toml` and rebuild the health rows.
+    /// Re-read `ui.toml` and rebuild the health rows. A malformed
+    /// file falls back to defaults but says so in the status line —
+    /// silently losing every plugin on one typo is worse than noise.
     pub fn reload_plugins(&mut self) {
-        self.settings = crate::settings::load().unwrap_or_default();
+        match crate::settings::load() {
+            Ok(s) => self.settings = s,
+            Err(e) => {
+                self.settings = crate::settings::Settings::default();
+                self.status_text = format!("storey error: ui.toml: {e}");
+            }
+        }
         self.plugin_rows = self.settings.plugins.iter().map(build_row).collect();
         self.plugins_json = plugins_json(&self.plugin_rows);
     }
@@ -41,38 +50,47 @@ impl State {
 
     /// Shallow-clone a git url into the config plugins dir.
     pub fn add_plugin(&mut self, url: &str) {
-        let url = url.trim().to_string();
-        if url.is_empty() {
-            self.status_text = "storey error: enter a git url".into();
-            return;
-        }
-        let name = name_from_git_url(&url);
-        let Some(dir) = plugin_dir(&name) else {
-            self.status_text = "storey error: cannot locate config dir".into();
-            return;
-        };
-        if dir.exists() {
-            self.status_text = "storey error: plugin already exists".into();
-            return;
-        }
-        match clone_plugin(&url, &dir) {
-            Ok(()) => {
-                self.settings.plugins.push(PluginDecl {
-                    name,
-                    path: dir,
-                    enabled: true,
-                    extensions: Vec::new(),
-                    timeout_secs: 10,
-                });
-                if save_settings(&self.settings) {
-                    self.reload_plugins();
-                    self.status_text.clear();
-                } else {
-                    self.status_text = "storey error: cannot write ui.toml".into();
-                }
+        match install_plugin(&mut self.settings, url) {
+            Ok(name) => {
+                self.reload_plugins();
+                self.status_text = format!("plugin {name} installed (disabled — enable it to use)");
             }
             Err(detail) => self.status_text = format!("storey error: {detail}"),
         }
+    }
+}
+
+/// Validate + clone + record one git plugin into `settings` (and
+/// persist). Worker-thread core of `add_plugin`; on `Err` the
+/// caller's settings copy should be discarded (nothing persisted
+/// unless the clone and the save both succeeded).
+/// Newly fetched code starts disabled.
+pub fn install_plugin(
+    settings: &mut crate::settings::Settings,
+    url: &str,
+) -> Result<String, String> {
+    let url = url.trim().to_string();
+    if url.is_empty() {
+        return Err("enter a git url".into());
+    }
+    validate_git_url(&url)?;
+    let name = name_from_git_url(&url);
+    let dir = plugin_dir(&name).ok_or("cannot locate config dir")?;
+    if dir.exists() {
+        return Err("plugin already exists".into());
+    }
+    clone_plugin(&url, &dir)?;
+    settings.plugins.push(PluginDecl {
+        name: name.clone(),
+        path: dir,
+        enabled: false,
+        extensions: Vec::new(),
+        timeout_secs: 10,
+    });
+    if save_settings(settings) {
+        Ok(name)
+    } else {
+        Err("cannot write ui.toml".into())
     }
 }
 
@@ -92,22 +110,6 @@ pub fn plugins_json(rows: &[PluginRow]) -> String {
         })
         .collect();
     serde_json::to_string(&out).unwrap_or_else(|_| "[]".into())
-}
-
-/// Plugin name from a git url (`…/fx.git` → `fx`).
-pub fn name_from_git_url(url: &str) -> String {
-    let tail = url
-        .trim()
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or("");
-    let tail = tail.trim_end_matches(".git");
-    if tail.is_empty() {
-        "plugin".to_string()
-    } else {
-        tail.to_string()
-    }
 }
 
 /// Build one plugin row: manifest version plus binary health.
@@ -165,38 +167,9 @@ fn save_settings(settings: &crate::settings::Settings) -> bool {
     settings.save_to(&path).is_ok()
 }
 
-/// Shallow-clone `url` into `dir`; Ok or a short status detail.
-fn clone_plugin(url: &str, dir: &std::path::Path) -> Result<(), String> {
-    if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let out = std::process::Command::new("git")
-        .args(["clone", "--depth", "1", url])
-        .arg(dir)
-        .output()
-        .map_err(|e| format!("git not found ({e})"))?;
-    if out.status.success() {
-        return Ok(());
-    }
-    let tail = String::from_utf8_lossy(&out.stderr);
-    let short = support::short_detail(tail.as_ref());
-    Err(if short.is_empty() {
-        "git clone failed".to_string()
-    } else {
-        short
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn git_url_names_fall_back() {
-        assert_eq!(name_from_git_url("https://x/fx.git"), "fx");
-        assert_eq!(name_from_git_url("https://x/fx/"), "fx");
-        assert_eq!(name_from_git_url(""), "plugin");
-    }
 
     #[test]
     fn broken_plugin_marks_row() {

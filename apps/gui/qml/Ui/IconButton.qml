@@ -32,6 +32,9 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: root.clicked()
+        onClicked: {
+            if (root.enabled)
+                root.clicked();
+        }
     }
 }

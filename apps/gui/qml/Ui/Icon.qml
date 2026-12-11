@@ -42,6 +42,7 @@ Item {
         text: root.glyph
     }
     Text {
+        textFormat: Text.PlainText
         id: ink
         anchors.centerIn: parent
         anchors.horizontalCenterOffset: root.horizontalCorrection

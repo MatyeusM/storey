@@ -25,6 +25,7 @@ Dialog {
         spacing: Spacing.xs
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: root.detail ? root.detail.displayName : qsTr("No selection")
             color: AppTheme.text
@@ -32,12 +33,14 @@ Dialog {
             elide: Text.ElideRight
         }
         Label {
+            textFormat: Text.PlainText
             visible: root.detail !== null
             text: root.detail ? ("id: " + root.detail.shortId + "  size: " + root.detail.size) : ""
             color: AppTheme.muted
             font: Typography.font(Typography.sm)
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: root.detail !== null
             text: root.detail ? ("tags: " + root.detail.tagsText) : ""
@@ -91,6 +94,7 @@ Dialog {
             model: root.suggestions
             clip: true
             delegate: Label {
+                textFormat: Text.PlainText
                 required property var modelData
                 width: ListView.view.width
                 text: modelData.category + "=" + modelData.value + "  (" + Number(modelData.score).toFixed(2) + " " + modelData.source + ")"

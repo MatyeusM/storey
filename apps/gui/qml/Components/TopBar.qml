@@ -85,6 +85,7 @@ ToolBar {
             onClicked: library.go_up()
         }
         Label {
+            textFormat: Text.PlainText
             visible: !library.is_repo
             Layout.fillWidth: true
             text: library.cwd
@@ -93,6 +94,7 @@ ToolBar {
             font: Typography.font(Typography.sm)
         }
         Label {
+            textFormat: Text.PlainText
             visible: library.is_repo
             text: "/" + root.baseName(library.root)
             color: AppTheme.text
@@ -127,6 +129,7 @@ ToolBar {
                             anchors.rightMargin: Spacing.xs
                             spacing: Spacing.xxs
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: modelData
                                 color: AppTheme.text
@@ -141,6 +144,7 @@ ToolBar {
                         }
                         MouseArea {
                             anchors.fill: parent
+                            enabled: !root.library.busy
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.library.set_view_tags(JSON.stringify(root.withoutTag(index)))
                         }
@@ -176,6 +180,7 @@ ToolBar {
             }
         }
         Label {
+            textFormat: Text.PlainText
             visible: library.is_repo && !root.fileView && root.viewTags.length === 0 && root.addableTags().length === 0
             text: qsTr("(empty view)")
             color: AppTheme.muted

@@ -10,7 +10,7 @@ breadcrumbs in libraries, plain cwd elsewhere; search with an
 untagged-only toggle; open-in-explorer), a quick-access side pane
 (XDG places), a large-tile file grid (folders and files share one
 grid; the files view hides folders), and a status footer under the
-grid. Four modals: init confirm (Confirm preselected), plugin health
+grid. Four modals: init confirm (No preselected), plugin health
 + git-url install (with a trust confirm before code is fetched), the
 view-tag picker (only addable categories), and the per-file tag
 editor (always set mode, values prefilled from present tags) with
@@ -31,7 +31,7 @@ plugin suggestions.
 - `qml/Main.qml` — explorer shell wiring the components below.
 - `qml/Components/` — `TopBar`, `SidePane` (quick access),
   `FileGrid` (large tiles), `StatusBar` (state + counts, transient
-  hint decay), `ConfirmDialog` (Confirm preselected),
+  hint decay), `ConfirmDialog` (No preselected: destructive/plugin-trust actions always need a deliberate Confirm),
   `PluginsDialog`, `TagEditorDialog`, `ViewTagDialog`.
 
 ## Theme (`qml/Theme/`, primitives in `qml/Ui/`)

@@ -16,3 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 toml = "0.8"
+
+# Process-group kill for timed-out plugins (unix only).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

@@ -4,8 +4,10 @@ use core::pin::Pin;
 
 use cxx_qt_lib::QString;
 
+use cxx_qt::Threading as _;
+
 use crate::{
-    store::{act, ffi},
+    store::{act, commit, ffi, take_state},
     support,
 };
 
@@ -28,9 +30,40 @@ impl ffi::StoreyLibrary {
     }
 
     pub(crate) fn set_view_tags(mut self: Pin<&mut Self>, tags_json: QString) {
+        // Materialization moves files: validate on the UI thread,
+        // then run the flow on a worker under the busy flag.
         let raw = support::s(&tags_json);
-        act(self.as_mut(), move |st| {
-            storey_ui::library::set_view_tags(st, &raw)
+        let tags = match storey_ui::library::parse_view_tags(&raw) {
+            Ok(t) => t,
+            Err(detail) => {
+                act(self.as_mut(), move |st| {
+                    storey_ui::support::fail(st, "view", &detail);
+                });
+                return;
+            }
+        };
+        let mut st = take_state(self.as_mut());
+        if st.claim_op("building view…") {
+            commit(self.as_mut(), st);
+            return;
+        }
+        let cwd = std::path::PathBuf::from(st.cwd.clone());
+        commit(self.as_mut(), st);
+        let thread = self.as_ref().qt_thread();
+        std::thread::spawn(move || {
+            let result = storey_ui::library::apply_view_tags_flow(&cwd, &tags);
+            let _ = thread.queue(move |mut obj| {
+                let mut st = take_state(obj.as_mut());
+                st.finish_op();
+                match result {
+                    Ok(()) => {
+                        st.status_text.clear();
+                        storey_ui::state::sync_all(&mut st);
+                    }
+                    Err(detail) => storey_ui::support::fail(&mut st, "view", &detail),
+                }
+                commit(obj.as_mut(), st);
+            });
         });
     }
 

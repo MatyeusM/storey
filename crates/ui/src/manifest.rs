@@ -60,7 +60,7 @@ pub fn load_manifest(dir: &Path) -> Result<Manifest> {
         std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
     let m: Manifest =
         serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-    if m.entrypoint.is_empty() {
+    if m.entrypoint.is_empty() || m.entrypoint[0].trim().is_empty() {
         anyhow::bail!("{} has empty entrypoint", path.display());
     }
     if m.protocol != 1 {

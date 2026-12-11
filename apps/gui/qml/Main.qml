@@ -5,7 +5,7 @@ import com.storey.gui
 
 // Win11-style explorer shell: icon-only top bar, quick-access side
 // pane, large-tile file grid, and a status footer under the grid.
-// All library work goes through StoreyLibrary (storey CLI driver).
+// All library work goes through StoreyLibrary (linked core/ui crates, no CLI subprocess).
 ApplicationWindow {
     id: root
 

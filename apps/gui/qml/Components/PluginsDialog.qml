@@ -34,6 +34,7 @@ Dialog {
             }
             PrimaryButton {
                 label: qsTr("Add")
+                enabled: !root.library.busy
                 onClicked: {
                     root.askAddPlugin(urlField.text);
                     urlField.text = "";
@@ -41,6 +42,7 @@ Dialog {
             }
         }
         Label {
+            textFormat: Text.PlainText
             visible: root.plugins.length === 0
             text: qsTr("no plugins yet")
             color: AppTheme.muted
@@ -63,12 +65,14 @@ Dialog {
                     spacing: Spacing.xs
                     CheckBox {
                         checked: modelData.enabled
+                        enabled: !root.library.busy
                         onToggled: root.library.set_plugin_enabled(index, checked)
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 0
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: modelData.name + " " + modelData.version
                             color: modelData.ok ? AppTheme.text : AppTheme.danger
@@ -76,6 +80,7 @@ Dialog {
                             font: Typography.font(Typography.sm)
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: modelData.path + " [" + modelData.status + "]"
                             color: AppTheme.muted

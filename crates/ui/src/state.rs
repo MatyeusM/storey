@@ -91,14 +91,28 @@ impl State {
 
     /// Claim the busy flag; refuse with a status line when an op runs.
     pub fn take_busy(&mut self) -> bool {
+        self.claim_op("indexing…")
+    }
+
+    /// Claim the busy flag under a caller-chosen progress label.
+    /// Returns true when refused (another op is already running).
+    pub fn claim_op(&mut self, label: &str) -> bool {
         if self.busy {
             self.status_text = "storey error: busy — wait for the running op".to_string();
             return true;
         }
         self.busy = true;
-        self.progress_label = "indexing…".to_string();
+        self.progress_label = label.to_string();
         self.progress_fraction = -1.0;
         false
+    }
+
+    /// Release the busy flag after a claimed op. Callers then apply
+    /// their outcome (status line, refresh) on the UI thread.
+    pub fn finish_op(&mut self) {
+        self.busy = false;
+        self.progress_label.clear();
+        self.progress_fraction = -1.0;
     }
 
     /// Apply an `update` outcome, then refresh into the rescanned repo.

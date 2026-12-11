@@ -24,6 +24,7 @@ Dialog {
         spacing: Spacing.xs
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("Tag category")
             color: AppTheme.muted
@@ -37,6 +38,7 @@ Dialog {
             enabled: !library.busy
         }
         Label {
+            textFormat: Text.PlainText
             id: errLabel
             visible: text !== ""
             Layout.fillWidth: true
