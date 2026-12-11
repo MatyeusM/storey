@@ -1,5 +1,11 @@
 # local dev fixtures (libraries, plugins, scratch scripts) — never commit
 local/
+.reference/
+
+# release dry-run outputs
+dist-all/
+release/
+staging/
 
 # build outputs
 build/

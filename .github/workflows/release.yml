@@ -13,31 +13,66 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # Fail fast unless tag, VERSION and the workspace version all agree
+  # and the changelog has a section for the version: archives are
+  # named from VERSION, so a mismatched tag would silently ship
+  # mislabeled artifacts under the wrong release.
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag, VERSION, workspace and changelog must agree
+        run: |
+          set -eu
+          ver_file="$(cat VERSION)"
+          ver_tag="${GITHUB_REF_NAME#v}"
+          ver_ws="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          echo "tag=$ver_tag VERSION=$ver_file workspace=$ver_ws"
+          if [ "$ver_tag" != "$ver_file" ] || [ "$ver_file" != "$ver_ws" ]; then
+            echo "::error::version mismatch: tag v$ver_tag, VERSION $ver_file, workspace $ver_ws"
+            exit 1
+          fi
+          grep -q "^## \[$ver_file\]" CHANGELOG.md || {
+            echo "::error::no CHANGELOG.md section for $ver_file"
+            exit 1
+          }
+
   cli:
+    needs: [validate]
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
       - uses: Swatinem/rust-cache@v2
       - run: mise run build:cli-release
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'Windows'
         with:
           name: cli-${{ matrix.os }}
-          path: |
-            target/release/storey
-            target/release/storey.exe
+          path: target/release/storey
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: cli-${{ matrix.os }}
+          path: target/release/storey.exe
+          if-no-files-found: error
 
   gui:
+    needs: [validate]
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: jdx/mise-action@v5
@@ -65,15 +100,24 @@ jobs:
           Copy-Item target/release/storey-gui.exe staging/gui-windows/
           & $windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw --qmldir apps/gui/qml staging/gui-windows/storey-gui.exe
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'Windows'
         with:
           name: gui-${{ matrix.os }}
-          path: |
-            target/release/storey-gui
-            staging/gui-windows/
+          path: target/release/storey-gui
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows'
+        with:
+          name: gui-${{ matrix.os }}
+          path: staging/gui-windows/
+          if-no-files-found: error
 
   publish:
-    needs: [cli, gui]
+    needs: [validate, cli, gui]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - run: sh scripts/release-notes.sh CHANGELOG.md > /tmp/notes.md

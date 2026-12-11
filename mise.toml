@@ -6,14 +6,14 @@ experimental = true
 
 # Every task body is a single-tool invocation (or `&&` chain) that runs
 # unchanged under both `sh` and `cmd`, with `run_windows` overrides where
-# shells differ (path separators, file discovery). Same convention as
-# .reference/mise.toml. No implementation lives in tasks — they only
+# shells differ (path separators, file discovery). No implementation
+# lives in tasks — they only
 # orchestrate per-app toolchains.
 
 # ---------- top-level orchestration ----------
 
 [tasks.build]
-description = "Build all apps (cli + gui configure+build)"
+description = "Build all apps (cli + gui)"
 depends = ["build:cli", "build:gui"]
 
 [tasks.test]
@@ -26,13 +26,13 @@ depends = ["lint:cli", "lint:core", "lint:meta", "lint:ui", "lint:gui"]
 
 [tasks.fmt]
 description = "Format Rust sources"
-run = "cargo fmt --manifest-path apps/cli/Cargo.toml && cargo fmt --manifest-path crates/core/Cargo.toml && cargo fmt --manifest-path crates/meta/Cargo.toml && cargo fmt --manifest-path crates/ui/Cargo.toml && cargo fmt --manifest-path apps/gui/Cargo.toml"
-run_windows = "cargo fmt --manifest-path apps\\cli\\Cargo.toml && cargo fmt --manifest-path crates\\core\\Cargo.toml && cargo fmt --manifest-path crates\\meta\\Cargo.toml && cargo fmt --manifest-path crates\\ui\\Cargo.toml && cargo fmt --manifest-path apps\\gui\\Cargo.toml"
+run = "cargo fmt --all"
+run_windows = "cargo fmt --all"
 
 [tasks.clean]
 description = "Remove build outputs"
 run = "rm -rf build dist target"
-run_windows = "if exist build rmdir /s /q build & if exist dist rmdir /s /q dist & if exist target rmdir /s /q target"
+run_windows = "if exist build rmdir /s /q build && if exist dist rmdir /s /q dist && if exist target rmdir /s /q target"
 
 [tasks.dev]
 description = "Print dev entrypoints"
@@ -42,87 +42,87 @@ run = "echo \"cli: mise run dev:cli | gui: mise run dev:gui\""
 
 [tasks."build:cli"]
 description = "Build storey CLI with cargo"
-run = "cargo build --manifest-path apps/cli/Cargo.toml"
-run_windows = "cargo build --manifest-path apps\\cli\\Cargo.toml"
+run = "cargo build --locked --manifest-path apps/cli/Cargo.toml"
+run_windows = "cargo build --locked --manifest-path apps\\cli\\Cargo.toml"
 
 [tasks."test:cli"]
 description = "Test storey CLI with cargo"
-run = "cargo test --manifest-path apps/cli/Cargo.toml"
-run_windows = "cargo test --manifest-path apps\\cli\\Cargo.toml"
+run = "cargo test --locked --manifest-path apps/cli/Cargo.toml"
+run_windows = "cargo test --locked --manifest-path apps\\cli\\Cargo.toml"
 
 [tasks."lint:cli"]
 description = "cargo fmt check + clippy for the CLI"
-run = "cargo fmt --manifest-path apps/cli/Cargo.toml -- --check && cargo clippy --manifest-path apps/cli/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh apps/cli"
-run_windows = "cargo fmt --manifest-path apps\\cli\\Cargo.toml -- --check && cargo clippy --manifest-path apps\\cli\\Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh apps/cli"
+run = "cargo fmt --manifest-path apps/cli/Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path apps/cli/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh apps/cli"
+run_windows = "cargo fmt --manifest-path apps\\cli\\Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path apps\\cli\\Cargo.toml -- -D warnings -D clippy::too_many_lines && powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\check-limits.ps1 apps\\cli"
 
 [tasks."build:cli-release"]
 description = "Release build of the CLI (per-OS native)"
-run = "cargo build --release --manifest-path apps/cli/Cargo.toml"
-run_windows = "cargo build --release --manifest-path apps\\cli\\Cargo.toml"
+run = "cargo build --locked --release --manifest-path apps/cli/Cargo.toml"
+run_windows = "cargo build --locked --release --manifest-path apps\\cli\\Cargo.toml"
 
 [tasks."dev:cli"]
 description = "Run the CLI from source"
-run = "cargo run --manifest-path apps/cli/Cargo.toml -- --help"
-run_windows = "cargo run --manifest-path apps\\cli\\Cargo.toml -- --help"
+run = "cargo run --locked --manifest-path apps/cli/Cargo.toml -- --help"
+run_windows = "cargo run --locked --manifest-path apps\\cli\\Cargo.toml -- --help"
 
 # ---------- crates (Rust libs) ----------
 
 [tasks."test:ui"]
 description = "Test ui with cargo"
-run = "cargo test --manifest-path crates/ui/Cargo.toml"
-run_windows = "cargo test --manifest-path crates\\ui\\Cargo.toml"
+run = "cargo test --locked --manifest-path crates/ui/Cargo.toml"
+run_windows = "cargo test --locked --manifest-path crates\\ui\\Cargo.toml"
 
 [tasks."lint:ui"]
 description = "cargo fmt check + clippy for ui"
-run = "cargo fmt --manifest-path crates/ui/Cargo.toml -- --check && cargo clippy --manifest-path crates/ui/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/ui"
-run_windows = "cargo fmt --manifest-path crates\\ui\\Cargo.toml -- --check && cargo clippy --manifest-path crates\\ui\\Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/ui"
+run = "cargo fmt --manifest-path crates/ui/Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path crates/ui/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/ui"
+run_windows = "cargo fmt --manifest-path crates\\ui\\Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path crates\\ui\\Cargo.toml -- -D warnings -D clippy::too_many_lines && powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\check-limits.ps1 crates\\ui"
 
 [tasks."test:core"]
 description = "Test core with cargo"
-run = "cargo test --manifest-path crates/core/Cargo.toml"
-run_windows = "cargo test --manifest-path crates\\core\\Cargo.toml"
+run = "cargo test --locked --manifest-path crates/core/Cargo.toml"
+run_windows = "cargo test --locked --manifest-path crates\\core\\Cargo.toml"
 
 [tasks."lint:core"]
 description = "cargo fmt check + clippy for core"
-run = "cargo fmt --manifest-path crates/core/Cargo.toml -- --check && cargo clippy --manifest-path crates/core/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/core"
-run_windows = "cargo fmt --manifest-path crates\\core\\Cargo.toml -- --check && cargo clippy --manifest-path crates\\core\\Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/core"
+run = "cargo fmt --manifest-path crates/core/Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path crates/core/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/core"
+run_windows = "cargo fmt --manifest-path crates\\core\\Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path crates\\core\\Cargo.toml -- -D warnings -D clippy::too_many_lines && powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\check-limits.ps1 crates\\core"
 
 [tasks."test:meta"]
 description = "Test meta with cargo"
-run = "cargo test --manifest-path crates/meta/Cargo.toml"
-run_windows = "cargo test --manifest-path crates\\meta\\Cargo.toml"
+run = "cargo test --locked --manifest-path crates/meta/Cargo.toml"
+run_windows = "cargo test --locked --manifest-path crates\\meta\\Cargo.toml"
 
 [tasks."lint:meta"]
 description = "cargo fmt check + clippy for meta"
-run = "cargo fmt --manifest-path crates/meta/Cargo.toml -- --check && cargo clippy --manifest-path crates/meta/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/meta"
-run_windows = "cargo fmt --manifest-path crates\\meta\\Cargo.toml -- --check && cargo clippy --manifest-path crates\\meta\\Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/meta"
+run = "cargo fmt --manifest-path crates/meta/Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path crates/meta/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh crates/meta"
+run_windows = "cargo fmt --manifest-path crates\\meta\\Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path crates\\meta\\Cargo.toml -- -D warnings -D clippy::too_many_lines && powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\check-limits.ps1 crates\\meta"
 
 # ---------- gui (Rust / cxx-qt + Qt6) ----------
 
 [tasks."build:gui"]
 description = "Build storey-gui with cargo (requires system Qt6)"
-run = "cargo build --manifest-path apps/gui/Cargo.toml"
-run_windows = "cargo build --manifest-path apps\\gui\\Cargo.toml"
+run = "cargo build --locked --manifest-path apps/gui/Cargo.toml"
+run_windows = "cargo build --locked --manifest-path apps\\gui\\Cargo.toml"
 
 [tasks."build:gui-release"]
 description = "Release build of storey-gui (requires system Qt6)"
-run = "cargo build --release --manifest-path apps/gui/Cargo.toml"
-run_windows = "cargo build --release --manifest-path apps\\gui\\Cargo.toml"
+run = "cargo build --locked --release --manifest-path apps/gui/Cargo.toml"
+run_windows = "cargo build --locked --release --manifest-path apps\\gui\\Cargo.toml"
 
 [tasks."test:gui"]
 description = "Test storey-gui with cargo"
-run = "cargo test --manifest-path apps/gui/Cargo.toml"
-run_windows = "cargo test --manifest-path apps\\gui\\Cargo.toml"
+run = "cargo test --locked --manifest-path apps/gui/Cargo.toml"
+run_windows = "cargo test --locked --manifest-path apps\\gui\\Cargo.toml"
 
 [tasks."lint:gui"]
 description = "cargo fmt check + clippy for the GUI"
-run = "cargo fmt --manifest-path apps/gui/Cargo.toml -- --check && cargo clippy --manifest-path apps/gui/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh apps/gui"
-run_windows = "cargo fmt --manifest-path apps\\gui\\Cargo.toml -- --check && cargo clippy --manifest-path apps\\gui\\Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh apps/gui"
+run = "cargo fmt --manifest-path apps/gui/Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path apps/gui/Cargo.toml -- -D warnings -D clippy::too_many_lines && sh scripts/check-limits.sh apps/gui"
+run_windows = "cargo fmt --manifest-path apps\\gui\\Cargo.toml -- --check && cargo clippy --locked --all-targets --manifest-path apps\\gui\\Cargo.toml -- -D warnings -D clippy::too_many_lines && powershell -NoProfile -ExecutionPolicy Bypass -File scripts\\check-limits.ps1 apps\\gui"
 
 [tasks."dev:gui"]
 description = "Run the GUI from source (linked core, needs Qt6 at build time)"
-run = "cargo run --manifest-path apps/gui/Cargo.toml"
-run_windows = "cargo run --manifest-path apps\\gui\\Cargo.toml"
+run = "cargo run --locked --manifest-path apps/gui/Cargo.toml"
+run_windows = "cargo run --locked --manifest-path apps\\gui\\Cargo.toml"
 
 # ---------- packaging ----------
 

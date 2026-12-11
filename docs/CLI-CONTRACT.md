@@ -1,4 +1,4 @@
-# CLI contract (v0.2 draft — decided, implemented)
+# CLI contract (schema v1 — decided, implemented)
 
 `storey` owns all CAS/index/view logic. External tools drive it as
 a subprocess using `--json` output (the GUI links the same logic
@@ -90,7 +90,12 @@ no view-time sanitization. Category names and values must: be non-empty
 after trimming; contain no `<>:"/\|?*,` and no control characters; not end
 with a dot or space; not be a reserved name (`CON`, `PRN`, `AUX`, `NUL`,
 `COM1`–`COM9`, `LPT1`–`LPT9`, case-insensitive). Commas are banned because
-they separate values. Violations are usage errors (exit 2).
+they separate values. Violations are usage errors (exit 2). The same
+validation applies to `view --tags` categories (which additionally reject
+the reserved system names `.files`, `.index.json`, `.index.lock`).
+Files whose names the index cannot represent (e.g. containing `\` or
+control characters on POSIX) are skipped at `init`/`update` and reported
+as problems — never recorded, so the saved index always reloads.
 
 ## Commands
 

@@ -8,6 +8,14 @@
 # nesting: upload-artifact flattens top-level directories).
 # Usage: sh scripts/package-release.sh <artifacts-dir> <out-dir> [version]
 set -eu
+if [ "$#" -lt 2 ]; then
+  echo "usage: sh scripts/package-release.sh <artifacts-dir> <out-dir> [version]" >&2
+  exit 2
+fi
+command -v zip >/dev/null 2>&1 || {
+  echo "package-release: zip not found on PATH" >&2
+  exit 1
+}
 in="$1"
 out="$2"
 ver="${3:-$(cat VERSION)}"
@@ -28,13 +36,18 @@ arch_for() {
 # Locate exactly one file by artifact dir + basename; fail loudly
 # with the visible tree instead of a bare cp error.
 locate() {
-  result="$(find "$in/$1" -name "$2" -type f | sort | head -n 1)"
-  if [ -z "$result" ]; then
+  matches="$(find "$in/$1" -name "$2" -type f | sort)"
+  if [ -z "$matches" ]; then
     echo "package-release: missing $2 under $in/$1; tree:" >&2
     find "$in/$1" | head -20 >&2
     exit 1
   fi
-  printf '%s' "$result"
+  if [ "$(printf '%s\n' "$matches" | wc -l | tr -d '[:space:]')" -gt 1 ]; then
+    echo "package-release: multiple $2 under $in/$1:" >&2
+    printf '%s\n' "$matches" >&2
+    exit 1
+  fi
+  printf '%s' "$matches"
 }
 
 # Stage one binary: locate it first so a miss fails here with the
@@ -68,6 +81,11 @@ pack storey-gui linux "$stage/linux-gui"
 mkdir -p "$stage/windows-cli" "$stage/windows-gui"
 stage_cp cli-windows-latest storey.exe "$stage/windows-cli/storey.exe"
 cp -r "$in/gui-windows-latest/." "$stage/windows-gui/"
+if [ ! -f "$stage/windows-gui/storey-gui.exe" ]; then
+  echo "package-release: storey-gui.exe missing from windows GUI bundle; tree:" >&2
+  find "$stage/windows-gui" | head -20 >&2
+  exit 1
+fi
 pack storey windows "$stage/windows-cli"
 pack storey-gui windows "$stage/windows-gui"
 

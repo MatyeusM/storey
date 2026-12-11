@@ -145,7 +145,15 @@ plugin can open the file without knowing the library layout:
 
 - Non-zero exit: all output is discarded and the lookup errors.
 - Invalid JSON on stdout: the lookup errors.
-- Overrunning `timeout_secs`: the child is killed, the lookup errors.
+- Overrunning `timeout_secs` (measured from spawn, stdin/stdout
+  pumped concurrently): the plugin's whole process group is killed
+  and the lookup errors. Output beyond 1 MiB is rejected.
+- Plugins are trusted local code: they run with your privileges,
+  full environment, filesystem and network access. Git-installed
+  plugins start **disabled** — enable them explicitly in the
+  Plugins dialog. Install URLs must be ordinary remotes
+  (`https://`, `ssh://`, `git://`, or `user@host:path`); option-like
+  or `transport::` URLs (e.g. `ext::…`) are rejected.
 - A failing plugin never blocks the others; the GUI skips it and keeps
   the rest. (The GUI reports "no suggestions" only when *nothing*
   came back from *any* plugin.)

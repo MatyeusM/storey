@@ -1,6 +1,6 @@
 # Releasing
 
-Single version source: repo-root `VERSION` (currently `0.1.0`). Release flow:
+Single version source: repo-root `VERSION` (currently `0.2.0`). Release flow:
 
 1. Keep `CHANGELOG.md` `[Unreleased]` current as work lands.
 2. Bump `VERSION` and the `[workspace.package]` version in root

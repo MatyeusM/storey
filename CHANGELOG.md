@@ -13,6 +13,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names and tags must stay inside the library root. A crafted index can no
   longer make `init`/`update`/`view`/`rm`/`restore`/`mv` move, write or delete
   files outside the library (including via nested-library adoption).
+- Containment is now canonical, not just lexical: record paths whose
+  deepest existing ancestor resolves (via symlinks) outside the library
+  are rejected at load, and again at the point of movement/deletion.
+  A symlinked `.files/` is refused as the store. Record locations may
+  no longer point at `.index.json`, `.index.lock`, or `.files/` content.
+  The index temp file is created exclusively (never following a planted
+  symlink), the directory is fsynced after rename, the lock file carries
+  an ownership token (a stale holder can no longer delete its
+  successor's lock), and `save` re-validates so an unloadable index can
+  never be persisted.
+- `view --tags` categories are validated at entry (exit 2): previously
+  e.g. `--tags=CON` or `--tags=../evil` saved an unloadable `view.by`
+  and bricked every later command. Names the index cannot represent
+  (e.g. a POSIX filename containing `\`) are now skipped at intake as
+  reported problems instead of being recorded.
+- Plugin git installs reject option/transport injection (`-…`,
+  `ext::…`, credentials in URLs), clone behind `--`, sanitize the
+  derived directory name, and install disabled. Plugin lookups run
+  under a spawn-anchored deadline with concurrent stdin/stdout
+  pumping, a 1 MiB output cap, and a process-group kill on timeout
+  (previously a plugin writing >64 KiB, or not reading stdin, could
+  hang the GUI forever). `storey-meta` bounds file size, hint count
+  and value length on untrusted media.
 
 ### Fixed
 
@@ -27,6 +50,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   renames that a later `--verify` would prune).
 - `restore` persists each completed move and saves before clearing views, so a
   failure mid-restore no longer leaves an unsaved, inconsistent index.
+- Store names differing only by case count as taken, so `F.MKV` vs
+  `f.mkv` no longer overwrites on case-insensitive filesystems
+  (macOS, Windows, exFAT).
+- Tag category/value names are validated on every write (CLI, GUI,
+  plugin suggestions); invalid names are rejected instead of
+  breaking views.
+- Nested-library adoption moves stranded `.files/` content into the
+  parent store instead of deleting it, and keeps a duplicate file
+  when the parent copy is missing.
+- Adopting two nested libraries with identical content no longer
+  leaves an orphaned second store copy (the duplicate child blob is
+  purged, never re-imported as an orphan).
+- Contract shape: `restore` emits `"conflicts": []` (was `null`);
+  `view` emits `linkErrors` (was snake_case, omitted when empty).
+  Failure diagnostics under `--json` are JSONL on stderr like every
+  other line. Duplicate-recreation failures in `restore` now exit 1.
+  Interrupting `view` mid-link no longer records the incomplete view
+  as built (exit 130). `view --force`/`restore --force` name the
+  destroyed untracked files on stderr.
+- Gates: `check-limits.sh` fails closed (missing dir / failed `find`
+  is an error, spaced paths work, QML is scanned) with a PowerShell
+  twin for Windows `lint:*`; all cargo tasks run `--locked`, clippy
+  runs `--all-targets`; the release workflow validates
+  tag == `VERSION` == workspace version before building, scopes
+  `contents: write` to the publish job, and fails uploads on missing
+  artifacts. GUI suggest/metadata/git-install/view-build now run on
+  worker threads under the busy flag instead of freezing the UI.
 
 ### Changed
 
@@ -45,21 +95,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `init`/`update --force` is given, which removes it and drops them
   (not added, not reported as problems — one stderr note, nothing
   more).
-
-### Fixed
-
-- Store names differing only by case count as taken, so `F.MKV` vs
-  `f.mkv` no longer overwrites on case-insensitive filesystems
-  (macOS, Windows, exFAT).
-- Tag category/value names are validated on every write (CLI, GUI,
-  plugin suggestions); invalid names are rejected instead of
-  breaking views.
-- Nested-library adoption moves stranded `.files/` content into the
-  parent store instead of deleting it, and keeps a duplicate file
-  when the parent copy is missing.
-- Adopting two nested libraries with identical content no longer
-  leaves an orphaned second store copy (the duplicate child blob is
-  purged, never re-imported as an orphan).
 
 ## [0.2.0] - 2026-10-14
 

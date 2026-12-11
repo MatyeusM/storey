@@ -1,9 +1,6 @@
-# Architecture (reimplementation plan)
+# Architecture
 
-Reference: `.reference/` (Java+ Swing `Clanker Sort`). Do not port it
-line-for-line — reimplement the concept in Rust with a thin Qt UI
-over linked crates. This doc records
-decisions; items below are **locked** once implemented.
+Recorded design decisions. Items below are **locked** once implemented.
 
 ## Concept
 
@@ -19,35 +16,40 @@ A managed library folder contains:
    link — never a copy). Missing value at a level → `Unsorted/`;
    multi-value → linked under each (cartesian product).
 4. **Nested libraries** — a subdirectory with its own `.index.json` is
-   verified and folded into the parent by `init`/`update` (metadata
-   preserved, nested index removed on success).
+   existence-checked (trusted, never re-hashed) and folded into the
+   parent by `init`/`update` (metadata preserved, nested index
+   removed on success).
 
 ## Process architecture
 
-- `storey` (Rust CLI) owns **all** logic: scan/hash, index read/write,
+- `storey-core` owns **all** library logic: scan/hash, index read/write,
   nested-library adoption, view materialization, link strategy,
-  filename validation, OS open helpers. Hashing runs on a worker pool
-  (NumCPU-1, one core left for UI/OS) and reports progress on stderr
-  (human text, or JSONL under `--json`) for the UIs to consume.
+  filename validation, OS open helpers. The `storey` CLI is a thin
+  front-end (argument parsing plus response printing). Hashing runs
+  on a worker pool (NumCPU-1, one core left for UI/OS) and reports
+  progress on stderr (human text, or JSONL under `--json`).
 - `storey-gui` (Rust/cxx-qt) is a thin Qt shell over the `ui`
-  crate: it links `core` directly (no subprocess) and never touches
-  the store or index except through `core` flows. UI state, plugin
-  queries, and settings live in `ui`; index types and tag sources
-  come from `core` (e.g. future MusicBrainz lookups).
-- The subprocess contract (args, stdout JSON schema, stderr log schema,
-  exit codes) is specified in `CLI-CONTRACT.md` and is the only
-  coupling between the CLI binary and the outside world.
+  crate: it links `core`/`ui` directly (no `storey` subprocess) and
+  never touches the store or index except through `core` flows.
+  UI state, plugin queries, and settings live in `ui`; index types
+  and tag sources come from `core`.
+- The CLI contract (args, stdout JSON schema, stderr log schema,
+  exit codes) is specified in `CLI-CONTRACT.md` and is the coupling
+  between the CLI binary and the outside world. (Plugins and `git`
+  are spawned by `ui`/`apps/gui` as documented subprocesses; the
+  store/index itself is never driven through a subprocess.)
 
-## Open questions (decide before implementation)
+## Decisions
 
 - [x] Store dir name + index filename → `.files/` + `.index.json`.
 - [x] Store names → `.files/<original-name>`, `_N` stem suffix on
-      collision, hash-dupes purged at index time and at ingest.
+      collision; duplicate content is recorded at index time and
+      its redundant copies removed at ingest (`view`).
 - [x] Ingest (move into `.files/`) happens at `view`, not index time;
       `init` only creates `.index.json`; `update` only scans in place.
 - [x] `update` is trusted by default (new files only); `--verify`
       additionally re-hashes every indexed path.
-- [x] Nested `.index.json` files are verified and adopted with full
+- [x] Nested `.index.json` files are existence-checked and adopted with full
       metadata; failures keep the nested index and shield its files.
 - [x] View semantics → ordered multi-key views; a record missing a
       level gets `Unsorted/` at that level, a record missing every

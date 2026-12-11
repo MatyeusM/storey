@@ -16,30 +16,31 @@ describe with labels — movies, music, photos, PDFs, documents.
 Content-addressable storage (CAS) that creates **file-manager-friendly views**
 of the CAS itself — for managing large file libraries.
 
-This is a **monorepo** for 2 applications. The CLI is the source of
-truth (CAS + index + views); the GUI is a thin client over it.
-The behavioral reference lives in `.reference/` (do not copy from it
-verbatim; reimplement per `docs/ARCHITECTURE.md`).
+This is a **monorepo** for 2 applications over shared Rust crates.
+`core` is the source of truth (CAS + index + views); the CLI is a
+thin argument-parsing front-end over it, and the GUI links the same
+crates in-process — it never spawns the `storey` binary.
 
 | App | Dir | Stack | Role |
 | --- | --- | ----- | ---- |
-| `storey` | `apps/cli` | Rust | CLI. Source of truth: CAS + index + views. GUI shells out to it. |
-| `core` | `crates/core` | Rust (lib) | CLI logic: index, hashing, views, adoption. |
-| `storey-gui` | `apps/gui` | Rust + cxx-qt (Qt6) | Graphical interface. Thin client over the CLI. |
+| `storey` | `apps/cli` | Rust | CLI: argument parsing plus response printing over `core`. |
+| `storey-core` | `crates/core` | Rust (lib) | Library mechanics: index, hashing, views, adoption. |
+| `storey-ui` | `crates/ui` | Rust (lib) | Qt-free interface logic (state, actions) over `core`. |
+| `storey-meta` | `crates/meta` | Rust (lib) | Local embedded-metadata reads for tag suggestions. |
+| `storey-gui` | `apps/gui` | Rust + cxx-qt (Qt6) | Graphical interface. Thin Qt/QML shell over `ui`/`core`. |
 
 ## Layout
 
 ```text
 .
 ├── apps/cli/        # Rust crate — `storey` binary (thin CLI over `core`)
-├── crates/            # Rust libs (`core` mechanics, `ui` interface logic)
+├── crates/            # Rust libs (`core` mechanics, `ui` interface logic, `meta` metadata reads)
 ├── apps/gui/        # Rust crate + cxx-qt — `storey-gui` binary (Qt6)
 ├── docs/            # architecture, CLI contract, plugins, releasing
-├── scripts/         # dist helper script + size-limit check (sh, cross-platform)
+├── scripts/         # packaging/release-notes helpers + size-limit check (sh + PowerShell twin)
 ├── .github/workflows/  # ci.yml, release.yml (win/mac/linux)
-├── .reference/      # behavioral reference only, not a build input
 ├── mise.toml        # toolchains + tasks (mise-first workflow)
-├── VERSION          # single source of truth for release version (0.1.0)
+├── VERSION          # single source of truth for release version (0.2.0)
 └── LICENSE          # MIT
 ```
 
@@ -59,11 +60,11 @@ mise install          # one-time toolchain install
 mise run build:cli    # Rust CLI -> target/debug/storey
 mise run build:gui    # Qt GUI (needs system Qt6)
 mise run build        # all
-mise run test         # cli + shared + gui suites
-mise run lint         # cli + shared + gui checks
+mise run test         # cli + core + meta + ui + gui suites
+mise run lint         # cli + core + meta + ui + gui checks
 ```
 
-Per-app details: `apps/cli/README.md`, `apps/gui/README.md`.
+Per-app details: `apps/gui/README.md`.
 
 ## Install a release
 
@@ -72,45 +73,49 @@ Download `storey-<version>-<os>-<arch>.tar.gz` (Linux/macOS) or
 [releases](https://github.com/MatyeusM/storey/releases) page —
 one archive per app (`storey` CLI, `storey-gui`), plus `SHA256SUMS.txt`:
 
-- **Linux**: needs system Qt6 for the GUI (`sudo apt install
-  qt6-base` or your distro's equivalent).
-- **macOS**: `brew install qt` for the GUI (arm64 binaries).
+- **Linux**: needs the Qt6 runtime libraries for the GUI (e.g.
+  `sudo apt install libqt6core6 libqt6qml6` on Debian/Ubuntu, or
+  your distro's `qt6-base` + `qt6-declarative` packages). The CLI
+  needs nothing.
+- **macOS**: `brew install qt` for the GUI (arm64 binaries;
+  unsigned, so Gatekeeper may require right-click → Open once).
 - **Windows**: runs as-is — the needed Qt libraries ship inside
   the GUI zip.
 
-## Concept (from `.reference/`)
+## Concept
 
 Inside a managed library folder:
 
 - `.index.json` — created by `init` (the only thing `init` creates).
   Carries tags, hashes, and view state under a `storey` header object
   (schema v1, see `docs/CLI-CONTRACT.md`). Nested `.index.json` files
-  are verified and adopted by `init`/`update`.
+  are existence-checked and adopted (trusted, no re-hash) by
+  `init`/`update`.
 - `.files/` — the content store, created by `view`. Originals move here
   at `view` time under their display names (`_N` stem suffix on
-  collision; hash-duplicates purged).
+  collision; duplicate-content files stay put and are recorded in the
+  index, then removed at `view` time).
 - `<View>/` — one folder per value of the chosen view key, containing links
   (symlink preferred, then hard link — never a copy) back into the store.
   A link that cannot be created is logged as a warning, not copied.
 
-See `docs/ARCHITECTURE.md` for the reimplementation plan and open questions.
+See `docs/ARCHITECTURE.md` for the design decisions.
 
 ## Tasks
 
 | Task | What it does |
 | ---- | ------------ |
 | `build` / `build:cli` / `build:gui` | Build all / one app |
-| `test` / `test:cli` / `test:core` / `test:ui` / `test:gui` | Test all / one app |
-| `lint` / `lint:cli` / `lint:core` / `lint:ui` / `lint:gui` | Lint all / one app |
-| `fmt` | `cargo fmt` |
+| `test` / `test:cli` / `test:core` / `test:meta` / `test:ui` / `test:gui` | Test all / one app |
+| `lint` / `lint:cli` / `lint:core` / `lint:meta` / `lint:ui` / `lint:gui` | Lint all / one app |
+| `fmt` | `cargo fmt --all` |
 | `clean` | Remove build outputs |
-| `dev:cli` / `dev:gui` | Run one app from source (`dev:gui` pins the fresh CLI via `--storey-bin`) |
+| `dev:cli` / `dev:gui` | Run one app from source |
 | `build:gui-release` | Release-mode build |
 | `build:cli-release` | Release-mode CLI build (per-OS native) |
 
 All task bodies are single-tool invocations (`&&`-chained) with
-`run_windows` overrides where shells differ — same convention as
-`.reference/mise.toml`.
+`run_windows` overrides where shells differ.
 
 ## Releases (Windows / macOS / Linux)
 
