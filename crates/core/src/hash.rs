@@ -14,8 +14,15 @@ pub fn workers() -> usize {
         .unwrap_or(1)
 }
 
-/// Hash one file, returning hex digest and size.
+/// Hash one file, returning hex digest and size. Non-regular files
+/// (FIFOs, devices, sockets) are refused before opening: opening a
+/// FIFO for reading blocks until a writer appears, which would hang
+/// a verify/intake worker indefinitely on a crafted index.
 pub fn file(path: &Path) -> Result<(String, i64)> {
+    let md = std::fs::metadata(path).with_context(|| format!("open {}", path.display()))?;
+    if !md.is_file() {
+        anyhow::bail!("not a regular file: {}", path.display());
+    }
     let mut f = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
     let mut h = Sha256::new();
     let n = std::io::copy(&mut f, &mut h)? as i64;

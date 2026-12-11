@@ -70,6 +70,37 @@ pub fn basename(name: &str) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// Reserved library-internal names. A record location may never point at
+/// them (in any component): the index, the write lock and the store are
+/// machinery, not content. Legitimate intake never produces them — the
+/// walk skips them — so rejecting them here cannot brick a library that
+/// storey itself created.
+pub fn is_system_component(part: &str) -> bool {
+    part == STORE_DIR
+        || part == crate::index::FILE_NAME
+        || part == crate::index::LOCK_NAME
+        || part.starts_with(".index.json.tmp-")
+}
+
+fn reject_system(path: &str, what: &str) -> Result<()> {
+    if path.split('/').any(is_system_component) {
+        bail!("{what} {path:?}: system path is not a valid record location");
+    }
+    Ok(())
+}
+
+/// Validate a `view --tags` category at entry: the tag charset plus the
+/// system-name ban. Entry-time only — load keeps accepting historical
+/// `view.by` values (see module docs); anything saved through this
+/// check can never become unloadable.
+pub fn view_name(cat: &str) -> Result<(), String> {
+    check_name(cat)?;
+    if is_system_component(cat) {
+        return Err(format!("name {cat:?} is a reserved system name"));
+    }
+    Ok(())
+}
+
 /// Validate every datum in a loaded index. Tags go through `check_name`
 /// (the same charset enforced at tag entry), paths through `rel`/`basename`.
 pub fn index(ix: &Index) -> Result<()> {
@@ -77,33 +108,52 @@ pub fn index(ix: &Index) -> Result<()> {
         check_name(cat).map_err(|e| anyhow::anyhow!("view.by {cat:?}: {e}"))?;
     }
     for rec in &ix.files {
-        basename(&rec.display_name)
-            .map_err(|e| anyhow::anyhow!("record {}: displayName {e}", rec.id))?;
-        rel(&rec.original_rel)
-            .map_err(|e| anyhow::anyhow!("record {}: originalRel {e}", rec.id))?;
-        if rec.size < 0 {
-            bail!("record {}: negative size {}", rec.id, rec.size);
+        record(rec)?;
+    }
+    Ok(())
+}
+
+fn record(rec: &crate::index::Record) -> Result<()> {
+    basename(&rec.display_name)
+        .map_err(|e| anyhow::anyhow!("record {}: displayName {e}", rec.id))?;
+    rel(&rec.original_rel).map_err(|e| anyhow::anyhow!("record {}: originalRel {e}", rec.id))?;
+    reject_system(&rec.original_rel, "originalRel")
+        .map_err(|e| anyhow::anyhow!("record {}: {e}", rec.id))?;
+    if is_system_component(&rec.display_name) {
+        bail!(
+            "record {}: displayName {:?} is a reserved system name",
+            rec.id,
+            rec.display_name
+        );
+    }
+    if rec.size < 0 {
+        bail!("record {}: negative size {}", rec.id, rec.size);
+    }
+    if rec.stored() {
+        let prefix = format!("{STORE_DIR}/");
+        if !rec.stored_rel.starts_with(&prefix) {
+            bail!("record {}: storedRel must start with {prefix:?}", rec.id);
         }
-        if rec.stored() {
-            let prefix = format!("{STORE_DIR}/");
-            if !rec.stored_rel.starts_with(&prefix) {
-                bail!("record {}: storedRel must start with {prefix:?}", rec.id);
-            }
-            rel(&rec.stored_rel)
-                .map_err(|e| anyhow::anyhow!("record {}: storedRel {e}", rec.id))?;
-            let base = &rec.stored_rel[prefix.len()..];
-            basename(base).map_err(|e| anyhow::anyhow!("record {}: storedRel {e}", rec.id))?;
+        rel(&rec.stored_rel).map_err(|e| anyhow::anyhow!("record {}: storedRel {e}", rec.id))?;
+        let base = &rec.stored_rel[prefix.len()..];
+        basename(base).map_err(|e| anyhow::anyhow!("record {}: storedRel {e}", rec.id))?;
+        if is_system_component(base) {
+            bail!(
+                "record {}: storedRel {:?} is a reserved system name",
+                rec.id,
+                rec.stored_rel
+            );
         }
-        for dup in &rec.duplicates {
-            rel(dup).map_err(|e| anyhow::anyhow!("record {}: duplicates {e}", rec.id))?;
-        }
-        for (cat, values) in &rec.tags {
-            check_name(cat)
-                .map_err(|e| anyhow::anyhow!("record {}: category {cat:?}: {e}", rec.id))?;
-            for value in values {
-                check_name(value)
-                    .map_err(|e| anyhow::anyhow!("record {}: {cat}={value:?}: {e}", rec.id))?;
-            }
+    }
+    for dup in &rec.duplicates {
+        rel(dup).map_err(|e| anyhow::anyhow!("record {}: duplicates {e}", rec.id))?;
+        reject_system(dup, "duplicates").map_err(|e| anyhow::anyhow!("record {}: {e}", rec.id))?;
+    }
+    for (cat, values) in &rec.tags {
+        check_name(cat).map_err(|e| anyhow::anyhow!("record {}: category {cat:?}: {e}", rec.id))?;
+        for value in values {
+            check_name(value)
+                .map_err(|e| anyhow::anyhow!("record {}: {cat}={value:?}: {e}", rec.id))?;
         }
     }
     Ok(())
@@ -179,5 +229,28 @@ mod tests {
         let mut doc = ix("a.txt");
         doc.files[0].duplicates = vec!["../../evil".into()];
         assert!(index(&doc).is_err());
+    }
+
+    #[test]
+    fn rejects_system_record_locations() {
+        for bad in [
+            ".index.json",
+            ".index.lock",
+            ".files/a.txt",
+            "sub/.files/a.txt",
+            ".index.json.tmp-0-1",
+        ] {
+            assert!(index(&ix(bad)).is_err(), "{bad} should be rejected");
+        }
+        let mut doc = ix("a.txt");
+        doc.files[0].duplicates = vec![".index.lock".into()];
+        assert!(index(&doc).is_err());
+        let mut doc = ix("a.txt");
+        doc.files[0].stored_rel = ".files/.index.json".into();
+        assert!(index(&doc).is_err());
+        assert!(view_name("year").is_ok());
+        assert!(view_name(".files").is_err());
+        assert!(view_name("CON").is_err());
+        assert!(view_name("a/b").is_err());
     }
 }

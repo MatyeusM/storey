@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::index::{self, Record};
+use crate::index::{self, Index, Record};
 
 /// Returned when no library root exists above start.
 pub fn not_found() -> anyhow::Error {
@@ -81,6 +81,78 @@ fn absolutize(p: &Path) -> Result<PathBuf> {
         return Ok(p.to_path_buf());
     }
     Ok(std::env::current_dir()?.join(p))
+}
+
+/// Resolve `rel` under `root` and verify the result stays inside the
+/// canonical root. Lexical validation (`validate::rel`) cannot see
+/// symlinked intermediates: a planted `linkdir -> /elsewhere` plus a
+/// crafted record path would otherwise let moves/deletes escape the
+/// library. The deepest existing ancestor (or the target itself) is
+/// canonicalized and prefix-checked against the canonical root.
+pub fn assert_contained(root: &Path, rel: &str) -> Result<()> {
+    let canon_root = root.canonicalize()?;
+    let target = root.join(from_slash(rel));
+    if resolved_inside(&canon_root, &target) {
+        Ok(())
+    } else {
+        anyhow::bail!("{rel:?}: path escapes the library root via a symlink")
+    }
+}
+
+fn resolved_inside(canon_root: &Path, target: &Path) -> bool {
+    let mut cur = target;
+    loop {
+        match cur.canonicalize() {
+            Ok(canon) => return canon.starts_with(canon_root),
+            Err(_) => match cur.parent() {
+                Some(parent) if parent != cur => cur = parent,
+                _ => return false,
+            },
+        }
+    }
+}
+
+/// Containment-check every path stored in `ix` against the live
+/// filesystem. Called at load, i.e. before any filesystem operation
+/// derived from the index. Missing files check their nearest existing
+/// ancestor, so a symlink planted over a record's directory is caught
+/// even though the record's file itself is gone.
+pub fn check_index_contained(root: &Path, ix: &Index) -> Result<()> {
+    if ix.files.is_empty() {
+        return Ok(());
+    }
+    let canon_root = root.canonicalize()?;
+    // Cache ancestor verdicts: most records share a handful of dirs.
+    let mut cache: std::collections::HashMap<PathBuf, bool> = std::collections::HashMap::new();
+    for rec in &ix.files {
+        let mut rels = vec![rec.original_rel.as_str()];
+        if rec.stored() {
+            rels.push(rec.stored_rel.as_str());
+        }
+        rels.extend(rec.duplicates.iter().map(String::as_str));
+        for rel in rels {
+            let target = root.join(from_slash(rel));
+            // Deepest existing ancestor (target itself when present).
+            let mut anc = target.clone();
+            while std::fs::symlink_metadata(&anc).is_err() {
+                match anc.parent() {
+                    Some(parent) if parent != anc => anc = parent.to_path_buf(),
+                    _ => break,
+                }
+            }
+            let inside = *cache.entry(anc.clone()).or_insert_with(|| {
+                anc.canonicalize()
+                    .is_ok_and(|canon| canon.starts_with(&canon_root))
+            });
+            if !inside {
+                anyhow::bail!(
+                    "record {}: {rel:?} escapes the library root via a symlink",
+                    rec.id
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Slash-relative path of `path` inside `root`, or empty.

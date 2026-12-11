@@ -28,7 +28,7 @@ pub struct ViewReport {
     pub orphans: Vec<String>,
     pub links: usize,
     pub unsorted: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[serde(rename = "linkErrors", default)]
     pub link_errors: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub plan: Vec<String>,
@@ -146,9 +146,39 @@ pub struct ExecCtx<'a> {
     pub abort: &'a AtomicBool,
 }
 
+/// Validate the view key order before anything moves: an illegal
+/// category would be saved into `view.by` and make the index
+/// unloadable at the next load, bricking the library mid-flight.
+fn check_by(by: &[String]) -> anyhow::Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    for cat in by {
+        crate::validate::view_name(cat)
+            .map_err(|e| anyhow::anyhow!("view: bad --tags category {cat:?}: {e}"))?;
+        if !seen.insert(cat.as_str()) {
+            anyhow::bail!("view: duplicate --tags category {cat:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Execute `view`: probe, move, persist, wipe, link, record.
 /// Files have moved before wiping, so the index persists right
 /// after the moves — an abort below still leaves a loadable index.
+/// Every duplicate name recorded in the index is about to be removed
+/// from the library root by the wipe; report them all (folded ingest
+/// duplicates plus recorded ones) so the deletion is visible.
+fn all_duplicates(ix: &Index, folded: Vec<String>) -> Vec<String> {
+    let mut duplicates = folded;
+    duplicates.extend(
+        ix.files
+            .iter()
+            .flat_map(|rec| rec.duplicates.iter().cloned()),
+    );
+    duplicates.sort();
+    duplicates.dedup();
+    duplicates
+}
+
 pub fn exec_view(ix: &mut Index, ctx: ExecCtx) -> anyhow::Result<FlowDone<ViewReport>> {
     let ExecCtx {
         root,
@@ -160,8 +190,13 @@ pub fn exec_view(ix: &mut Index, ctx: ExecCtx) -> anyhow::Result<FlowDone<ViewRe
         logger,
         abort,
     } = ctx;
-    std::fs::create_dir_all(root.join(STORE_DIR))?;
-    materialize_fs::probe_links(root)?;
+    check_by(by)?;
+    materialize_fs::ensure_store_dir(root)?;
+    // An empty view builds no links, so link support is irrelevant:
+    // don't refuse ingestion on exFAT/FAT32 for `--tags=`.
+    if !links.is_empty() {
+        materialize_fs::probe_links(root)?;
+    }
     if abort.load(Ordering::Relaxed) {
         return Ok(FlowDone::Aborted);
     }
@@ -170,16 +205,7 @@ pub fn exec_view(ix: &mut Index, ctx: ExecCtx) -> anyhow::Result<FlowDone<ViewRe
         Err(_) if abort.load(Ordering::Relaxed) => return Ok(FlowDone::Aborted),
         Err(e) => return Err(e),
     };
-    // Every duplicate name recorded in the index is about to be removed from
-    // the library root by the wipe; report them all so the deletion is visible.
-    let mut duplicates = folded;
-    duplicates.extend(
-        ix.files
-            .iter()
-            .flat_map(|rec| rec.duplicates.iter().cloned()),
-    );
-    duplicates.sort();
-    duplicates.dedup();
+    let duplicates = all_duplicates(ix, folded);
     ix.save(root)?;
     if abort.load(Ordering::Relaxed) {
         return Ok(FlowDone::Aborted);
@@ -190,6 +216,12 @@ pub fn exec_view(ix: &mut Index, ctx: ExecCtx) -> anyhow::Result<FlowDone<ViewRe
     let keep = library::nested_library_files(root)?;
     materialize_fs::wipe_non_system(root, &keep)?;
     let (made, link_errors) = materialize_fs::create_links(root, ix, links, logger, abort);
+    if abort.load(Ordering::Relaxed) {
+        // Interrupted mid-link: the view is incomplete, so don't
+        // record it as built — the caller saves the index as-is
+        // (previous `view.by`) and exits 130.
+        return Ok(FlowDone::Aborted);
+    }
     ix.view.by = by.to_vec();
     ix.save(root)?;
     Ok(FlowDone::Done(ViewReport {

@@ -1,12 +1,13 @@
 //! `storey` thin CLI: argument parsing plus response printing.
 //!
-//! All library mechanics live in `storey-core` (`crates/storey-core`);
+//! All library mechanics live in `storey-core` (`crates/core`);
 //! this binary maps argv to ops calls and prints the `--json`
 //! envelope or human tables. Exit codes per `docs/CLI-CONTRACT.md`:
 //! 0 ok, 1 failure (problems report), 2 usage, 130 interrupted.
 
 use clap::{Parser, Subcommand};
 
+mod cli_io;
 mod cmd_intake;
 mod cmd_mv;
 mod cmd_read;
@@ -98,6 +99,9 @@ fn main() {
     std::process::exit(run());
 }
 
+pub(crate) use cli_io::stderr_line;
+use cli_io::{usage, usage_diagnostic};
+
 fn run() -> i32 {
     // Float --json/--quiet wherever they appear (mirrors the
     // reference CLI): no command accepts these positionally.
@@ -111,6 +115,7 @@ fn run() -> i32 {
             _ => rest.push(a),
         }
     }
+    cli_io::set_as_json(as_json);
     if let Some(code) = pre_dispatch(&rest) {
         return code;
     }
@@ -149,7 +154,7 @@ fn pre_dispatch(rest: &[String]) -> Option<i32> {
             usage();
             Some(EXIT_USAGE)
         }
-        Some("--help") | Some("-h") => {
+        Some("--help") | Some("-h") | Some("help") => {
             usage();
             Some(EXIT_OK)
         }
@@ -164,19 +169,10 @@ fn pre_dispatch(rest: &[String]) -> Option<i32> {
 /// Unknown command notice plus usage (exit 2).
 fn unknown_command(cmd: &str) -> i32 {
     if !cmd.is_empty() {
-        eprintln!("storey: unknown command {cmd:?}");
+        stderr_line(&format!("storey: unknown command {cmd:?}"));
     }
-    usage();
+    usage_diagnostic();
     EXIT_USAGE
-}
-
-/// Program usage on stdout.
-fn usage() {
-    println!("storey {}", env!("CARGO_PKG_VERSION"));
-    println!("usage: storey [--json] [--quiet] <command> [args]");
-    println!("commands: init update view list tag remove|rm mv restore status");
-    println!("logs and hashing progress go to stderr (JSONL under --json);");
-    println!("see docs/CLI-CONTRACT.md");
 }
 
 /// Print the stdout envelope (schema 1) under `--json`.
@@ -201,13 +197,13 @@ struct Envelope<'a, T: serde::Serialize> {
 
 /// Runtime failure (exit 1).
 fn fail(msg: &str) -> i32 {
-    eprintln!("storey: {msg}");
+    stderr_line(&format!("storey: {msg}"));
     EXIT_FAILURE
 }
 
 /// Usage error (exit 2).
 fn usage_err(msg: &str) -> i32 {
-    eprintln!("storey: {msg}");
+    stderr_line(&format!("storey: {msg}"));
     EXIT_USAGE
 }
 
@@ -249,8 +245,8 @@ fn trap_abort() -> std::sync::Arc<std::sync::atomic::AtomicBool> {
 /// still drops on the way out.
 fn emergency_save(root: &std::path::Path, ix: &storey_core::index::Index) -> i32 {
     match ix.save(root) {
-        Ok(()) => eprintln!("storey: interrupted, index saved"),
-        Err(e) => eprintln!("storey: interrupted: {e} (index may be stale)"),
+        Ok(()) => stderr_line("storey: interrupted, index saved"),
+        Err(e) => stderr_line(&format!("storey: interrupted: {e} (index may be stale)")),
     }
     130
 }

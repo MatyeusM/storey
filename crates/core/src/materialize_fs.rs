@@ -9,71 +9,26 @@ use crate::library;
 use crate::log::Logger;
 use crate::views::{self, Link};
 
-/// Verify the store can host view links before anything moves:
-/// symlink preferred, hard link fallback.
-///
-/// The probe lives in its own uniquely-named directory inside `.files/` so
-/// it can never collide with — let alone truncate — a stored object (a file
-/// legitimately named `.probe-target` used to be destroyed on every view).
-pub fn probe_links(root: &Path) -> anyhow::Result<()> {
-    let stamp = format!(
-        ".probe-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
-    );
-    let dir = root.join(STORE_DIR);
-    let mut probe_dir = None;
-    for i in 0..100 {
-        let candidate = dir.join(format!("{stamp}-{i}"));
-        match std::fs::create_dir(&candidate) {
-            Ok(()) => {
-                probe_dir = Some(candidate);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.into()),
+/// Ensure `.files/` exists as a real directory. A planted symlink at
+/// `.files` would silently redirect every ingest outside the library,
+/// so lstat it instead of `create_dir_all` (which follows links).
+pub fn ensure_store_dir(root: &Path) -> anyhow::Result<()> {
+    let store = root.join(STORE_DIR);
+    match std::fs::symlink_metadata(&store) {
+        Ok(md) if md.file_type().is_symlink() => {
+            anyhow::bail!(".files is a symlink; refusing to use it as the store")
         }
-    }
-    let probe_dir = probe_dir.ok_or_else(|| anyhow::anyhow!("no free probe name in {dir:?}"))?;
-    let result = (|| {
-        let target = probe_dir.join("target");
-        std::fs::write(&target, [])?;
-        let link = probe_dir.join("link");
-        let ok = symlink_probe(&link).is_ok() || std::fs::hard_link(&target, &link).is_ok();
-        if ok {
+        Ok(md) if md.is_dir() => Ok(()),
+        Ok(_) => anyhow::bail!(".files exists and is not a directory"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir(&store)?;
             Ok(())
-        } else {
-            anyhow::bail!(
-                "view links need symlinks or hard links, and this filesystem supports neither \
-                 (exFAT/FAT32 drives, Windows without developer mode, or a store spanning volumes \
-                 all fail this way)"
-            )
         }
-    })();
-    let _ = std::fs::remove_dir_all(&probe_dir);
-    result
+        Err(e) => Err(e.into()),
+    }
 }
 
-#[cfg(unix)]
-fn symlink_probe(probe: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink("target", probe)
-}
-
-#[cfg(windows)]
-fn symlink_probe(probe: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_file("target", probe)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn symlink_probe(probe: &Path) -> std::io::Result<()> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        probe.display().to_string(),
-    ))
-}
+pub use crate::link_probe::probe_links;
 
 /// Remove every regenerable entry in root except the store, the index,
 /// the write lock, recorded duplicates and nested libraries. Symlinks are
@@ -185,6 +140,9 @@ pub fn apply_moves(
                 drop.push(i);
             }
             Some(dst) => {
+                // Re-check at the point of movement: containment must
+                // hold when the rename happens, not only at load.
+                library::assert_contained(root, &loc)?;
                 let src = root.join(library::from_slash(&loc));
                 std::fs::rename(&src, root.join(library::from_slash(&dst)))?;
                 ix.files[i].stored_rel = dst;

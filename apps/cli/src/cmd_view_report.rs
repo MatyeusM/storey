@@ -24,12 +24,12 @@ pub(crate) fn dry_view(
 
 pub(crate) fn blocked(as_json: bool, rep: &ViewReport, extra: &[String]) -> i32 {
     emit("view", as_json, rep);
-    eprintln!("storey: view: blocked (use --force to destroy/overwrite):");
+    crate::stderr_line("storey: view: blocked (use --force to destroy/overwrite):");
     for u in &rep.untracked {
-        eprintln!("  untracked: {u}");
+        crate::stderr_line(&format!("  untracked: {u}"));
     }
     for line in extra {
-        eprintln!("{line}");
+        crate::stderr_line(line);
     }
     EXIT_FAILURE
 }
@@ -62,4 +62,13 @@ pub(crate) fn print_summary(
         rep.link_errors.len(),
         rep.unsorted
     );
+    // `--force` destroys untracked files: name them on stderr even
+    // though the blocked notice only fires without force.
+    if !dry {
+        for u in &rep.untracked {
+            crate::stderr_line(&format!(
+                "storey: warning: destroyed untracked {u} (--force)"
+            ));
+        }
+    }
 }

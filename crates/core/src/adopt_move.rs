@@ -80,7 +80,7 @@ pub(crate) fn move_store_leftovers(
         return true;
     };
     let dst_dir = root.join(index::STORE_DIR);
-    if let Err(e) = std::fs::create_dir_all(&dst_dir) {
+    if let Err(e) = crate::materialize_fs::ensure_store_dir(root) {
         return problem(res, &format!("{}/{}: {e}", index::STORE_DIR, "leftover"));
     }
     let mut taken = stored_names(ix);
@@ -127,7 +127,7 @@ pub(crate) fn adopt_stored(ctx: StoredCtx) -> bool {
     let name = views::store_name(&rec.display_name, &taken, &rec.id);
     let dst_rel = format!("{}/{}", index::STORE_DIR, name);
     let sub_loc = rec.location().to_string();
-    if let Err(e) = std::fs::create_dir_all(root.join(index::STORE_DIR)) {
+    if let Err(e) = crate::materialize_fs::ensure_store_dir(root) {
         return problem(res, &format!("{sub_loc}: {e}"));
     }
     if let Err(e) = std::fs::rename(
@@ -137,7 +137,7 @@ pub(crate) fn adopt_stored(ctx: StoredCtx) -> bool {
         return problem(res, &format!("{sub_loc}: {e}"));
     }
     ix.files.push(Record {
-        duplicates: vec![],
+        duplicates: rebased_dups(sub, rec),
         id: rec.id.clone(),
         display_name: rec.display_name.clone(),
         original_rel: format!("{sub}/{}", rec.original_rel),
@@ -151,9 +151,18 @@ pub(crate) fn adopt_stored(ctx: StoredCtx) -> bool {
 
 /// Record a verified in-place file with its tags, rebasing its path
 /// into parent space. The file stays where it is.
+/// Child duplicate paths rebased into parent space (they point at
+/// on-disk copies in the child tree, now under `sub/`).
+fn rebased_dups(sub: &str, rec: &Record) -> Vec<String> {
+    rec.duplicates
+        .iter()
+        .map(|d| format!("{sub}/{d}"))
+        .collect()
+}
+
 pub fn adopt_in_place(sub: &str, rec: &Record, size: i64, ix: &mut Index, res: &mut Result) {
     ix.files.push(Record {
-        duplicates: vec![],
+        duplicates: rebased_dups(sub, rec),
         id: rec.id.clone(),
         display_name: rec.display_name.clone(),
         original_rel: format!("{sub}/{}", rec.original_rel),

@@ -43,6 +43,17 @@ fn parse_view_args(args: &[String]) -> Result<(Vec<String>, bool, bool), String>
         .filter(|c| !c.is_empty())
         .map(str::to_string)
         .collect();
+    // Validate now, before locking or touching anything: an illegal
+    // category saved into `view.by` would fail index validation on
+    // every later load and brick the library.
+    let mut seen = std::collections::HashSet::new();
+    for cat in &by {
+        storey_core::validate::view_name(cat)
+            .map_err(|e| format!("view: bad --tags category {cat:?}: {e}"))?;
+        if !seen.insert(cat.as_str()) {
+            return Err(format!("view: duplicate --tags category {cat:?}"));
+        }
+    }
     Ok((by, force, dry))
 }
 

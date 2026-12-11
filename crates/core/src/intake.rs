@@ -2,7 +2,7 @@
 //! candidates, index filling (record/repoint/purge), store
 //! reconciliation, and trusted re-verification.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -12,12 +12,38 @@ use crate::index::{Index, Record};
 use crate::library;
 use crate::log::Logger;
 
+pub use crate::store_reconcile::reconcile_store;
+
 /// One hashing batch: content keyed by slash-relative path, walk
 /// order preserved, unreadable files reported (never fatal).
 pub struct Hashed {
     pub by_rel: HashMap<String, (String, i64)>,
     pub ordered: Vec<String>,
     pub problems: Vec<String>,
+}
+
+/// Split candidates into index-safe paths and reported rejections.
+/// A path the index would reject on load must never become a record:
+/// skipping it as a problem beats bricking the library on the next
+/// load (e.g. a legal Linux filename containing `\`).
+fn partition_valid(rels: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut valid = Vec::with_capacity(rels.len());
+    let mut rejected = Vec::new();
+    for rel in rels {
+        let checked = crate::validate::rel(rel).and_then(|()| {
+            crate::validate::basename(&basename(rel))?;
+            if rel.split('/').any(crate::validate::is_system_component) {
+                Err(format!("{rel:?}: system path"))
+            } else {
+                Ok(())
+            }
+        });
+        match checked {
+            Ok(()) => valid.push(rel.clone()),
+            Err(e) => rejected.push(format!("{rel}: skipped ({e})")),
+        }
+    }
+    (valid, rejected)
 }
 
 /// Walk-ordered hashing of slash-relative paths under root,
@@ -29,6 +55,9 @@ pub fn hash_rels(
     op: &str,
     abort: &AtomicBool,
 ) -> Hashed {
+    let (valid, rejected) = partition_valid(rels);
+    let rels_owned = valid;
+    let rels: &[String] = &rels_owned;
     let abs: Vec<std::path::PathBuf> = rels
         .iter()
         .map(|r| root.join(library::from_slash(r)))
@@ -50,7 +79,7 @@ pub fn hash_rels(
         }
     }
     let mut ordered = Vec::new();
-    let mut problems = Vec::new();
+    let mut problems = rejected;
     for rel in rels {
         if by_rel.contains_key(rel) {
             ordered.push(rel.clone());
@@ -152,55 +181,6 @@ pub(crate) fn on_disk(root: &Path, rel: &str) -> bool {
 
 /// Heal crash residue: files sitting in `.files/` with no record
 /// pointing at them. A hash match against a record whose location is
-/// gone repoints it (tags kept); anything else is reported.
-pub fn reconcile_store(root: &Path, ix: &mut Index) -> Vec<String> {
-    let referenced: HashSet<String> = ix
-        .files
-        .iter()
-        .filter(|r| r.stored())
-        .map(|r| r.stored_rel.clone())
-        .collect();
-    let store = root.join(crate::index::STORE_DIR);
-    let entries = match std::fs::read_dir(&store) {
-        Ok(e) => e,
-        Err(_) => return vec![],
-    };
-    let by_hash: HashMap<String, usize> = ix
-        .files
-        .iter()
-        .enumerate()
-        .map(|(i, r)| (r.id.clone(), i))
-        .collect();
-    let mut orphans = Vec::new();
-    for entry in entries.flatten() {
-        if entry.file_type().map(|t| t.is_dir()).unwrap_or(true) {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let rel = format!("{}/{name}", crate::index::STORE_DIR);
-        if referenced.contains(&rel) {
-            continue;
-        }
-        let abs = root.join(library::from_slash(&rel));
-        let (hash, size) = match hash::file(&abs) {
-            Ok(v) => v,
-            Err(e) => {
-                orphans.push(format!("{rel}: {e}"));
-                continue;
-            }
-        };
-        match by_hash.get(&hash) {
-            Some(&j) if !on_disk(root, ix.files[j].location()) => {
-                let rec = &mut ix.files[j];
-                rec.stored_rel = rel;
-                rec.size = size;
-            }
-            _ => orphans.push(rel),
-        }
-    }
-    orphans
-}
-
 /// Re-hash every indexed path through the worker pool. Changed
 /// files are problems; missing files are pruned at the end (renamed
 /// or deleted — the entry is dropped, not reported). Verdicts are

@@ -17,7 +17,7 @@ pub fn cmd_status(args: &[String], as_json: bool, _logger: &storey_core::log::Lo
     let root = match storey_core::library::find_root(&cwd) {
         Ok(root) => root,
         Err(_) => {
-            eprintln!("fatal: not a storey repository");
+            crate::stderr_line("fatal: not a storey repository");
             return EXIT_USAGE;
         }
     };

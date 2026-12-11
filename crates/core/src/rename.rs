@@ -41,7 +41,11 @@ pub fn plan_rename(
     let rec = &ix.files[pos];
     if !rec.stored() {
         let dst = join_dir(parent_of(&rec.original_rel), new_name);
-        if std::fs::symlink_metadata(root.join(library::from_slash(&dst))).is_ok() {
+        // Case-only rename (`a.txt` → `A.TXT`): on case-insensitive
+        // filesystems the destination "exists" because it is the
+        // source itself — that is the rename working as intended.
+        let same_file = dst.eq_ignore_ascii_case(&rec.original_rel);
+        if !same_file && std::fs::symlink_metadata(root.join(library::from_slash(&dst))).is_ok() {
             return Err(format!("mv: {dst} already exists"));
         }
         return Ok(RenamePlan {
@@ -109,6 +113,8 @@ pub fn apply_rename(ix: &mut Index, ctx: RenameCtx) -> anyhow::Result<Vec<String
         logger,
     } = ctx;
     remove::remove_links(root, old_links)?;
+    library::assert_contained(root, &plan.src)?;
+    library::assert_contained(root, &plan.dst)?;
     let was_stored = ix.files[pos].stored();
     std::fs::rename(
         root.join(library::from_slash(&plan.src)),

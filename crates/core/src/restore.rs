@@ -14,7 +14,8 @@ use crate::library;
 pub struct RestoreReport {
     pub restored: usize,
     pub skipped: usize,
-    pub conflicts: Option<Vec<String>>,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
     pub problems: Vec<String>,
     pub untracked: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
@@ -113,6 +114,8 @@ pub fn move_back(
             ix.files[i].original_rel.clone(),
             ix.files[i].original_rel.clone(),
         );
+        library::assert_contained(root, &src)?;
+        library::assert_contained(root, &dst)?;
         if std::fs::symlink_metadata(root.join(library::from_slash(&dst))).is_ok() {
             anyhow::bail!("restore: {orig} appeared during restore");
         }
@@ -243,12 +246,12 @@ pub fn exec_restore(
     // Persist the reconciled state before any destructive clear so a crash
     // or failure cannot leave the index pointing at files we just removed.
     ix.save(root)?;
-    let mut keep = keep_in_place(ix);
-    keep.extend(library::nested_library_files(root)?);
-    clear_views(root, &keep)?;
     if abort.load(Ordering::Relaxed) {
         return Ok(FlowDone::Aborted);
     }
+    let mut keep = keep_in_place(ix);
+    keep.extend(library::nested_library_files(root)?);
+    clear_views(root, &keep)?;
     let restored = match move_back(root, ix, &stored, abort) {
         Ok(n) => n,
         Err(_) if abort.load(Ordering::Relaxed) => return Ok(FlowDone::Aborted),

@@ -23,7 +23,7 @@ pub fn cmd_restore(args: &[String], as_json: bool, _logger: &Logger) -> i32 {
     let rep = storey_core::restore::RestoreReport {
         restored: 0,
         skipped: opened.ix.files.len() - stored.len(),
-        conflicts: Some(vec![]),
+        conflicts: vec![],
         problems: vec![],
         untracked: vec![],
         moves: Default::default(),
@@ -31,6 +31,15 @@ pub fn cmd_restore(args: &[String], as_json: bool, _logger: &Logger) -> i32 {
         duplicate_paths: vec![],
     };
     if stored.is_empty() && !dups {
+        // Nothing to move, but a recorded view key order (e.g. an empty
+        // library viewed with --tags=x) must still be cleared, or the
+        // phantom view survives the restore.
+        if !dry && !opened.ix.view.by.is_empty() {
+            opened.ix.view.by.clear();
+            if let Err(e) = opened.ix.save(&opened.root) {
+                return fail(&format!("{e}"));
+            }
+        }
         emit("restore", as_json, &rep);
         if !as_json {
             println!("nothing to restore");
@@ -90,7 +99,25 @@ fn run_restore(
                     rep.restored, rep.skipped, rep.duplicates_recreated
                 );
             }
-            EXIT_OK
+            // Forced destruction is named on stderr, not buried in
+            // the JSON payload (mirrors `view --force`).
+            for u in &rep.untracked {
+                crate::stderr_line(&format!(
+                    "storey: warning: destroyed untracked {u} (--force)"
+                ));
+            }
+            for c in &rep.conflicts {
+                crate::stderr_line(&format!(
+                    "storey: warning: overwrote conflict {c} (--force)"
+                ));
+            }
+            // Duplicate-recreation failures are problems: report-only
+            // exit 1 like every other flow, never a silent success.
+            if rep.problems.is_empty() {
+                EXIT_OK
+            } else {
+                crate::EXIT_FAILURE
+            }
         }
         Ok(FlowDone::Aborted) => crate::emergency_save(&opened.root, &opened.ix),
         Err(e) => fail(&format!("{e}")),
@@ -127,15 +154,11 @@ fn guard_restore(
     };
     rep.untracked = untracked;
     let found = storey_core::restore::find_conflicts(&opened.root, &opened.ix, stored);
-    rep.conflicts = if found.is_empty() { None } else { Some(found) };
-    let has_conflicts = rep
-        .conflicts
-        .as_ref()
-        .map(|c| !c.is_empty())
-        .unwrap_or(false);
+    rep.conflicts = found;
+    let has_conflicts = !rep.conflicts.is_empty();
     if (!rep.untracked.is_empty() || has_conflicts) && !force {
         emit("restore", as_json, &rep);
-        report_blocked(&rep.untracked, rep.conflicts.as_deref().unwrap_or(&[]));
+        report_blocked(&rep.untracked, &rep.conflicts);
         return Err(crate::EXIT_FAILURE);
     }
     let missing = storey_core::restore::missing_stored(&opened.root, &opened.ix, stored);
@@ -169,7 +192,7 @@ fn dry_restore(
         println!(
             "restore (dry run)\nmove back: {}\nconflicts: {}\nduplicates to recreate: {}",
             rep.moves.len(),
-            rep.conflicts.as_ref().map(|c| c.len()).unwrap_or(0),
+            rep.conflicts.len(),
             rep.duplicates_recreated
         );
     }
@@ -188,11 +211,11 @@ fn find_untracked_for(root: &std::path::Path, ix: &Index) -> anyhow::Result<Vec<
 
 /// Block notice shared with `view` (restore names its own command).
 fn report_blocked(untracked: &[String], conflicts: &[String]) {
-    eprintln!("storey: restore: blocked (use --force to destroy/overwrite):");
+    crate::stderr_line("storey: restore: blocked (use --force to destroy/overwrite):");
     for u in untracked {
-        eprintln!("  untracked: {u}");
+        crate::stderr_line(&format!("  untracked: {u}"));
     }
     for c in conflicts {
-        eprintln!("  conflict: {c}");
+        crate::stderr_line(&format!("  conflict: {c}"));
     }
 }

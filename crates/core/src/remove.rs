@@ -42,6 +42,9 @@ pub fn links_for(ix: &Index, id: &str) -> Vec<String> {
 /// Unlink view paths, pruning newly-empty parent dirs.
 pub fn remove_links(root: &Path, links: &[String]) -> std::io::Result<()> {
     for p in links {
+        // A view dir replaced by a symlink must not redirect the
+        // unlink outside the library.
+        library::assert_contained(root, p).map_err(std::io::Error::other)?;
         let abs = root.join(library::from_slash(p));
         match std::fs::remove_file(&abs) {
             Ok(()) => {}
@@ -75,12 +78,16 @@ fn parent_dir(rel: &str) -> &str {
 pub fn exec_rm(root: &Path, ix: &mut Index, pos: usize) -> anyhow::Result<RmReport> {
     let id = ix.files[pos].id.clone();
     let location = ix.files[pos].location().to_string();
-    let links = links_for(ix, &id);
-    remove_links(root, &links)?;
+    // Preflight everything destructive before unlinking anything:
+    // a missing/unreachable store file must not strand the object
+    // linkless but still indexed.
+    library::assert_contained(root, &location)?;
     let abs = root.join(library::from_slash(&location));
     if let Err(e) = std::fs::symlink_metadata(&abs) {
         anyhow::bail!("rm: {location}: {e}");
     }
+    let links = links_for(ix, &id);
+    remove_links(root, &links)?;
     std::fs::remove_file(&abs)?;
     ix.files.remove(pos);
     Ok(RmReport { removed: id })
